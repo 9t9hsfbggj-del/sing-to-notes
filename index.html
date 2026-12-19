@@ -1,0 +1,1082 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>שירה לתווים</title>
+<meta name="claude:search" content="אפליקציה שהופכת שירה לדף תווים: מקליטים או מעלים הקלטה של מנגינה, והיא מזהה את הצלילים, הקצב והסולם וכותבת אותם על חמשה. אפשר להאזין למנגינה בצליל פסנתר או קול, ולייצא PDF או קובץ MusicXML ו-MIDI לפתיחה במיוסקור. דומה לתמלול מוזיקלי אוטומטי או ממיר קול לתווים.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Rubik:wght@500;700&family=Heebo:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1117);--ink:light-dark(#14161c,#eef0f5);--mute:light-dark(#5d6270,#9aa1b2);--line:light-dark(#e3e6ec,#262a35);--panel:light-dark(#f3f5f9,#171a23);--rec:#d93a2b;--blue:light-dark(#2446a8,#7d9cff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Heebo,system-ui,sans-serif;overflow-x:clip}
+h1,h2{font-family:Rubik,Heebo,sans-serif;line-height:1.05;margin:0}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 16px;cursor:pointer;font-weight:500}
+button:focus-visible,select:focus-visible,input:focus-visible,label.btn:focus-within{outline:3px solid var(--blue);outline-offset:2px}
+button:disabled{opacity:.45;cursor:default}
+.wrap{max-width:1000px;margin:0 auto;padding:0 16px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--ink);color:var(--bg);padding:22px 0 26px}
+header h1{font-size:clamp(32px,6vw,48px)}
+header p{margin:8px 0 0;opacity:.8;max-width:60ch}
+.in{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+.in .btn{border:0;display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 20px;border-radius:14px;font-weight:700;cursor:pointer;font-size:17px}
+.in .btn input{position:absolute;opacity:0;width:1px;height:1px}
+.recb{background:var(--rec);color:#fff}
+.recb::before{content:"";width:14px;height:14px;border-radius:50%;background:#fff}
+.upb{background:transparent;color:inherit;border:1.5px solid currentColor}
+.hint{font-size:14px;opacity:.75;margin-top:12px}
+</style>
+<header>
+  <div class="wrap">
+    <h1>שירה לתווים</h1>
+    <p>שרים מנגינה, והאפליקציה כותבת אותה כדף תווים: צלילים, קצב וסולם. אפשר להאזין לה, לשמור PDF ולפתוח אותה במיוסקור.</p>
+    <div class="in">
+      <button class="btn recb" id="micBtn" type="button">שירו עכשיו</button>
+      <label class="btn upb">בחר הקלטה<input id="fileIn" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.webm,.aac"></label>
+    </div>
+    <p class="hint" id="hint">לחצו "שירו עכשיו", אשרו גישה למיקרופון, שירו ולחצו "עצור". אפשר גם לבחור הקלטה קיימת. כדאי לשיר "לה-לה" או "דה-דה", ולהפריד בין צלילים חוזרים.</p>
+  </div>
+</header>
+
+<style>
+.stat{padding:14px 0;border-bottom:1px solid var(--line)}
+.stat .row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px}
+#msg{font-weight:500}
+.bar{flex:1 1 160px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;display:none}
+.bar i{display:block;height:100%;width:0;background:var(--rec)}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{background:var(--panel);border-radius:999px;padding:4px 12px;font-size:14px}
+.chip b{font-weight:700}
+.sample{font-size:13px;color:var(--mute)}
+</style>
+<section class="stat">
+  <div class="wrap">
+    <div class="row">
+      <span id="msg">טוען דוגמה…</span>
+      <div class="bar" id="bar"><i></i></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="sample" id="sampleNote">דוגמה: המנגינה של "יונתן הקטן" בקול מסונתז. הקליטו משהו משלכם כדי להחליף אותה.</div>
+  </div>
+</section>
+
+<style>
+.vis{padding:18px 0 6px}
+.vis h2,.sheetS h2,.out h2{font-size:20px;margin-bottom:8px}
+canvas#pc{width:100%;height:180px;display:block;background:var(--panel);border-radius:14px}
+.cap{font-size:13px;color:var(--mute);margin-top:6px}
+</style>
+<section class="vis">
+  <div class="wrap">
+    <h2>מה שמעתי</h2>
+    <canvas id="pc"></canvas>
+    <div class="cap">הקו האפור הוא גובה הקול שלך לאורך הזמן; המלבנים הם הצלילים שזוהו.</div>
+  </div>
+</section>
+
+<style>
+.ctl{padding:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px 14px}
+.grid label{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mute)}
+.grid select,.grid input{min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 10px;color:var(--ink)}
+.tempo{display:flex;gap:6px}
+.tempo input{flex:1;width:0}
+.tempo button{padding:0 12px}
+</style>
+<section class="ctl">
+  <div class="wrap grid">
+    <label class="span">שם השיר<input id="ttl" type="text" value="המנגינה שלי"></label>
+    <label>קצב (BPM)<span class="tempo"><button id="half" title="חצי">÷2</button><input id="bpm" type="number" min="30" max="240" value="100"><button id="dbl" title="כפול">×2</button></span></label>
+    <label>משקל<select id="ts"><option value="16">4/4</option><option value="12">3/4</option></select></label>
+    <label>דיוק קצבי<select id="grid"><option value="auto">אוטומטי</option><option value="2">עד שמיניות</option><option value="1">עד שש-עשריות</option></select></label>
+    <label>מפתח<select id="clef"><option value="auto">אוטומטי</option><option value="treble">סול</option><option value="bass">פה</option></select></label>
+    <label>טרנספוזיציה<select id="tr"></select></label>
+    <label>סולם<select id="key"><option value="auto">אוטומטי</option></select></label>
+  </div>
+</section>
+
+<style>
+.sheetS{padding:10px 0 4px}
+#sheet{background:#fff;color:#000;border-radius:14px;border:1px solid var(--line);padding:8px 4px;min-height:160px;direction:ltr}
+#sheet svg{display:block}
+.empty{color:#666;padding:40px 16px;text-align:center;direction:rtl}
+</style>
+<section class="sheetS">
+  <div class="wrap">
+    <h2>דף התווים</h2>
+    <div id="sheet"><div class="empty">התווים יופיעו כאן</div></div>
+  </div>
+</section>
+
+<style>
+.out{padding:18px 0 40px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:16px}
+.box{background:var(--panel);border-radius:16px;padding:16px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#play{background:var(--blue);color:#fff;border-color:var(--blue);min-width:110px}
+#pdf{background:var(--rec);color:#fff;border-color:var(--rec)}
+.note{font-size:13px;color:var(--mute);margin:8px 0 0}
+#toast{min-height:1.4em;font-size:14px;margin-top:8px;font-weight:500}
+</style>
+<section class="out">
+  <div class="wrap cols">
+    <div class="box">
+      <h2>האזנה</h2>
+      <div class="seg" role="group" aria-label="צליל">
+        <button data-snd="piano" aria-pressed="true">פסנתר</button>
+        <button data-snd="voice" aria-pressed="false">קול</button>
+        <button data-snd="orig" aria-pressed="false">ההקלטה שלי</button>
+      </div>
+      <div class="btns"><button id="play">▶ נגן</button></div>
+      <p class="note">באייפון: אם לא שומעים כלום, הגבירו את עוצמת הקול ובדקו שהמתג הצדדי לא על שקט.</p>
+    </div>
+    <div class="box">
+      <h2>שמירה וייצוא</h2>
+      <div class="btns">
+        <button id="pdf">הורד PDF</button>
+        <button id="mscore">קובץ למיוסקור</button>
+        <button id="copy">העתק ABC</button>
+      </div>
+      <p class="note">"קובץ למיוסקור" מוריד ZIP עם MusicXML ו-MIDI. פתחו את ה-ZIP, ואת קובץ ה-musicxml פתחו במיוסקור (בטלפון או במחשב) כדי להמשיך לערוך.</p>
+      <div id="toast" role="status"></div>
+    </div>
+  </div>
+</section>
+
+<script id="core">
+/* ---------- ניתוח: גובה צליל, חלוקה לתווים, קצב, סולם, ABC ---------- */
+const Core = (() => {
+  const LET = ['C','D','E','F','G','A','B'], LPC = [0,2,4,5,7,9,11];
+  const MAJ = {'-6':'Gb','-5':'Db','-4':'Ab','-3':'Eb','-2':'Bb','-1':'F','0':'C','1':'G','2':'D','3':'A','4':'E','5':'B','6':'F#'};
+  const MIN = {'-6':'Ebm','-5':'Bbm','-4':'Fm','-3':'Cm','-2':'Gm','-1':'Dm','0':'Am','1':'Em','2':'Bm','3':'F#m','4':'C#m','5':'G#m','6':'D#m'};
+  const FIFTHS_OF_PC = [0,-5,2,-3,4,-1,6,1,-4,3,-2,5];
+  const NAMES_HE = ['דו','דו#','רה','מי♭','מי','פה','פה#','סול','לה♭','לה','סי♭','סי'];
+  const KK_MAJ = [6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
+  const KK_MIN = [6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+
+  const median = a => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+
+  function decimate(x, sr) {
+    const k = Math.max(1, Math.floor(sr / 11025));
+    if (k === 1) return { x, sr };
+    const n = Math.floor(x.length / k), y = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < k; j++) s += x[i * k + j]; y[i] = s / k; }
+    return { x: y, sr: sr / k };
+  }
+
+  function yin(x, off, W, tauMin, tauMax, d) {
+    for (let tau = 1; tau <= tauMax; tau++) {
+      let s = 0;
+      for (let j = 0; j < W; j++) { const v = x[off + j] - x[off + j + tau]; s += v * v; }
+      d[tau] = s;
+    }
+    d[0] = 1; let run = 0;
+    for (let tau = 1; tau <= tauMax; tau++) { run += d[tau]; d[tau] = run > 0 ? d[tau] * tau / run : 1; }
+    let tau = -1;
+    for (let t = tauMin; t <= tauMax; t++) {
+      if (d[t] < 0.15) { while (t + 1 <= tauMax && d[t + 1] < d[t]) t++; tau = t; break; }
+    }
+    if (tau < 0) {
+      let best = tauMin;
+      for (let t = tauMin; t <= tauMax; t++) if (d[t] < d[best]) best = t;
+      if (d[best] > 0.3) return 0;
+      tau = best;
+    }
+    let tt = tau;
+    if (tau > 1 && tau < tauMax) {
+      const a = d[tau - 1], b = d[tau], c = d[tau + 1], den = a - 2 * b + c;
+      if (den !== 0) tt = tau + 0.5 * (a - c) / den;
+    }
+    return tt;
+  }
+
+  // מחזיר מסגרות: זמן, midi (או NaN), עוצמה
+  function track(raw, srIn, onProgress) {
+    const { x, sr } = decimate(raw, srIn);
+    const hop = Math.round(sr * 0.0116), W = Math.round(sr * 0.046);
+    const tauMin = Math.floor(sr / 1100), tauMax = Math.ceil(sr / 65);
+    const d = new Float32Array(tauMax + 2), frames = [];
+    const N = Math.max(0, Math.floor((x.length - W - tauMax - 1) / hop));
+    for (let i = 0; i < N; i++) {
+      const off = i * hop;
+      let e = 0; for (let j = 0; j < W; j++) e += x[off + j] * x[off + j];
+      const rms = Math.sqrt(e / W);
+      let midi = NaN;
+      if (rms > 1e-4) { const tau = yin(x, off, W, tauMin, tauMax, d); if (tau > 0) midi = 69 + 12 * Math.log2(sr / tau / 440); }
+      frames.push({ t: (off + W / 2) / sr, midi, rms });
+      if (onProgress && i % 400 === 0) onProgress(i / N);
+    }
+    const hopSec = hop / sr;
+    // שער עוצמה
+    const r = frames.map(f => f.rms).sort((a, b) => a - b);
+    const p95 = r[Math.floor(r.length * 0.95)] || 0;
+    const gate = Math.max(0.004, p95 * 0.12);
+    for (const f of frames) if (f.rms < gate) f.midi = NaN;
+    // מסנן חציוני לגובה
+    const m = frames.map(f => f.midi);
+    for (let i = 0; i < frames.length; i++) {
+      if (isNaN(m[i])) continue;
+      const w = []; for (let k = -2; k <= 2; k++) { const v = m[i + k]; if (v !== undefined && !isNaN(v)) w.push(v); }
+      frames[i].midi = median(w);
+    }
+    return { frames, hopSec, gate };
+  }
+
+  function tuningOffset(frames) {
+    let s = 0, c = 0;
+    for (const f of frames) if (!isNaN(f.midi)) { const a = 2 * Math.PI * f.midi; s += Math.sin(a); c += Math.cos(a); }
+    return (s === 0 && c === 0) ? 0 : Math.atan2(s, c) / (2 * Math.PI);
+  }
+
+  function segment(frames, hopSec) {
+    const off = tuningOffset(frames), notes = [];
+    let cur = null, cand = [], silence = 0;
+    const close = endIdx => {
+      if (!cur) return;
+      const st = frames[cur.start].t - hopSec / 2, en = frames[endIdx].t + hopSec / 2;
+      if (en - st >= 0.07) notes.push({ start: st, end: en, midi: Math.round(median(cur.ps)), pf: median(cur.ps) });
+      cur = null; cand = [];
+    };
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (isNaN(f.midi)) { silence++; if (cur && silence >= 3) close(cur.last); continue; }
+      silence = 0;
+      const p = f.midi - off;
+      if (!cur) { cur = { start: i, last: i, ps: [p], peak: f.rms, trough: f.rms }; cand = []; continue; }
+      const ref = median(cur.ps.slice(-8));
+      if (Math.abs(p - ref) < 0.6) {
+        // נקישה חדשה על אותו צליל: ירידה בעוצמה ואז עלייה
+        if (cur.ps.length > 6 && cur.trough < cur.peak * 0.45 && f.rms > cur.trough * 2.2) {
+          close(i - 1); cur = { start: i, last: i, ps: [p], peak: f.rms, trough: f.rms }; continue;
+        }
+        cur.ps.push(p); cur.last = i; cand = [];
+        cur.peak = Math.max(cur.peak, f.rms);
+        cur.trough = f.rms < cur.trough || f.rms > cur.peak * 0.9 ? f.rms : cur.trough;
+      } else {
+        cand.push({ i, p });
+        const cp = cand.map(c => c.p), cm = median(cp);
+        if (cand.length >= 4 && cp.every(v => Math.abs(v - cm) < 0.7)) {
+          const s = cand[0].i; close(s - 1 >= cur.start ? s - 1 : cur.last);
+          cur = { start: s, last: i, ps: cp, peak: f.rms, trough: f.rms }; cand = [];
+        } else if (cand.length > 8) cand.shift();
+      }
+    }
+    if (cur) close(cur.last);
+    return { notes, offset: off };
+  }
+
+  function gridError(onsets, bpm) {
+    const g = 60 / bpm / 2, t0 = onsets[0]; let e = 0;
+    for (const t of onsets) { const q = (t - t0) / g; e += (q - Math.round(q)) ** 2; }
+    return e / onsets.length;
+  }
+
+  function estimateTempo(notes) {
+    if (notes.length < 3) return 90;
+    const on = notes.map(n => n.start), ioi = [];
+    for (let i = 1; i < on.length; i++) { const v = on[i] - on[i - 1]; if (v > 0.12 && v < 2.5) ioi.push(v); }
+    if (!ioi.length) return 90;
+    let bpm = 60 / median(ioi);
+    while (bpm > 150) bpm /= 2;
+    while (bpm < 60) bpm *= 2;
+    let best = Math.round(bpm), be = Infinity;
+    for (let b = Math.round(bpm * 0.92); b <= Math.round(bpm * 1.08); b++) {
+      const e = gridError(on, b) + 0.002 * Math.abs(b - bpm);
+      if (e < be) { be = e; best = b; }
+    }
+    return best;
+  }
+
+  // מזהה קצב וחלוקה (שמיניות / שש-עשריות) לפי זמני תחילת הצלילים
+  function estimateRhythm(notes) {
+    if (notes.length < 3) return { bpm: 90, grid: 2 };
+    const on = notes.map(n => n.start), t0 = on[0];
+    const fit = (bpm, g) => {
+      const u = 60 / bpm / 4 * g; let e = 0, odd = 0;
+      for (const t of on) { const q = (t - t0) / u, r = Math.round(q); e += (q - r) ** 2; }
+      if (g === 1) for (const t of on) { const r = Math.round((t - t0) / (60 / bpm / 4)); if (r % 2) odd++; }
+      return { e: e / on.length, odd: odd / on.length };
+    };
+    let best = null;
+    for (let bpm = 55; bpm <= 170; bpm++) {
+      const f16 = fit(bpm, 1), f8 = fit(bpm, 2);
+      // שגיאה במונחים של שש-עשרית, עונש על יותר מדי שש-עשריות ועל קצב קיצוני
+      const score = Math.min(f8.e * 4, f16.e + 0.04 + 0.1 * f16.odd) + 0.15 * Math.log2(bpm / 95) ** 2;
+      if (!best || score < best.score) best = { bpm, score };
+    }
+    const f8 = fit(best.bpm, 2), f16 = fit(best.bpm, 1);
+    const grid = f8.e * 4 - f16.e > 0.08 && f16.odd > 0.1 ? 1 : 2;
+    return { bpm: best.bpm, grid };
+  }
+
+  function quantize(notes, bpm, gridUnits) {
+    if (!notes.length) return [];
+    const u = 60 / bpm / 4, t0 = notes[0].start, out = [];
+    for (const n of notes) {
+      let s = Math.round((n.start - t0) / u / gridUnits) * gridUnits;
+      let e = Math.round((n.end - t0) / u / gridUnits + 0.3) * gridUnits;
+      const prev = out[out.length - 1];
+      if (prev) {
+        if (s < prev.e) s = prev.e;
+        const gap = s - prev.e;
+        if (gap > 0 && gap <= Math.max(2, (prev.e - prev.s) * 0.5)) prev.e = s;
+      }
+      if (e <= s) e = s + gridUnits;
+      out.push({ s, e, midi: n.midi });
+    }
+    const last = out[out.length - 1], le = Math.round(last.e / 4 + 0.3) * 4;
+    if (le > last.s) last.e = Math.max(last.e, le);
+    return out;
+  }
+
+  function detectKey(q) {
+    const h = new Array(12).fill(0);
+    for (const n of q) h[((n.midi % 12) + 12) % 12] += n.e - n.s;
+    const corr = (p, k) => {
+      const mx = h.reduce((a, b) => a + b, 0) / 12, mp = p.reduce((a, b) => a + b, 0) / 12;
+      let num = 0, dx = 0, dp = 0;
+      for (let i = 0; i < 12; i++) { const a = h[(i + k) % 12] - mx, b = p[i] - mp; num += a * b; dx += a * a; dp += b * b; }
+      return dx && dp ? num / Math.sqrt(dx * dp) : 0;
+    };
+    const tot = h.reduce((a, b) => a + b, 0) || 1, SC = [0, 2, 4, 5, 7, 9, 11];
+    const outside = majPc => h.reduce((a, v, pc) => a + (SC.includes((pc - majPc + 12) % 12) ? 0 : v), 0) / tot;
+    let best = { tonic: 0, minor: false, r: -9 };
+    for (let k = 0; k < 12; k++) {
+      const a = corr(KK_MAJ, k) - 2.5 * outside(k), b = corr(KK_MIN, k) - 2.5 * outside((k + 3) % 12) - 0.05;
+      if (a > best.r) best = { tonic: k, minor: false, r: a };
+      if (b > best.r) best = { tonic: k, minor: true, r: b };
+    }
+    const majPc = best.minor ? (best.tonic + 3) % 12 : best.tonic;
+    const fifths = FIFTHS_OF_PC[majPc];
+    return { ...best, fifths, abc: (best.minor ? MIN : MAJ)[fifths], he: NAMES_HE[best.tonic] + (best.minor ? ' מינור' : ' מז׳ור') };
+  }
+
+  function keyAcc(fifths) {
+    const acc = {}; LET.forEach(l => acc[l] = 0);
+    if (fifths > 0) 'FCGDAEB'.slice(0, fifths).split('').forEach(l => acc[l] = 1);
+    if (fifths < 0) 'BEADGCF'.slice(0, -fifths).split('').forEach(l => acc[l] = -1);
+    return acc;
+  }
+
+  function spell(midi, fifths, ka) {
+    const pc = ((midi % 12) + 12) % 12;
+    for (let i = 0; i < 7; i++) if ((LPC[i] + ka[LET[i]] + 12) % 12 === pc) return { L: LET[i], a: ka[LET[i]] };
+    for (let i = 0; i < 7; i++) if (LPC[i] === pc) return { L: LET[i], a: 0 };
+    if (fifths >= 0) { const i = LPC.indexOf((pc + 11) % 12); return { L: LET[i], a: 1 }; }
+    const i = LPC.indexOf((pc + 1) % 12); return { L: LET[i], a: -1 };
+  }
+
+  const PARTS = [16, 12, 8, 6, 4, 3, 2, 1];
+  function split(n) { const r = []; while (n > 0) { const p = PARTS.find(v => v <= n); r.push(p); n -= p; } return r; }
+  const len = n => n === 1 ? '' : String(n);
+
+  function toABC(q, opt) {
+    const { bpm, bar, title, clef, key } = opt;
+    const ka = keyAcc(key.fifths);
+    const total = q.length ? Math.ceil(q[q.length - 1].e / bar) * bar : bar;
+    const ev = []; let pos = 0;
+    for (const n of q) { if (n.s > pos) ev.push({ s: pos, e: n.s, rest: true }); ev.push(n); pos = n.e; }
+    if (pos < total) ev.push({ s: pos, e: total, rest: true });
+    let out = '', state = { ...ka }, barCount = 0, p = 0;
+    const tok = (n, d) => {
+      if (n.rest) return 'z' + len(d);
+      const sp = spell(n.midi, key.fifths, ka), oct = Math.floor((n.midi - sp.a) / 12), keyName = sp.L + oct;
+      let s = '';
+      const cur = keyName in state ? state[keyName] : ka[sp.L];
+      if (cur !== sp.a) { s += sp.a === 1 ? '^' : sp.a === -1 ? '_' : '='; state[keyName] = sp.a; }
+      s += oct >= 6 ? sp.L.toLowerCase() + "'".repeat(oct - 6) : sp.L + ','.repeat(5 - oct);
+      return s + len(d);
+    };
+    for (const n of ev) {
+      let remain = n.e - n.s;
+      while (remain > 0) {
+        const room = bar - (p % bar), chunk = Math.min(room, remain);
+        const pieces = split(chunk);
+        pieces.forEach((d, k) => {
+          if (p % 4 === 0 && p % bar !== 0) out += ' ';
+          out += tok(n, d);
+          p += d;
+          const more = k < pieces.length - 1 || remain - chunk > 0;
+          if (!n.rest && more) out += '-';
+        });
+        remain -= chunk;
+        if (p % bar === 0) {
+          barCount++; state = {};
+          out += (p >= total ? ' |]' : ' | ');
+          if (barCount % 4 === 0 && p < total) out += '\n';
+        }
+      }
+    }
+    const cl = clef === 'bass' ? ' clef=bass' : '';
+    const head = `X:1\nT:${(title || '').replace(/[\n\r%]/g, ' ')}\nM:${bar === 12 ? '3/4' : '4/4'}\nL:1/16\nQ:1/4=${bpm}\nK:${key.abc}${cl}\n`;
+    return head + out.trim() + '\n';
+  }
+
+
+  /* ---------- ייצוא: MusicXML, MIDI, ZIP ---------- */
+  function events(q, bar) {
+    const total = q.length ? Math.ceil(q[q.length - 1].e / bar) * bar : bar;
+    const ev = []; let pos = 0;
+    for (const n of q) { if (n.s > pos) ev.push({ s: pos, e: n.s, rest: true }); ev.push(n); pos = n.e; }
+    if (pos < total) ev.push({ s: pos, e: total, rest: true });
+    // פיצול לתיבות ולערכים כתובים
+    const measures = []; let p = 0, m = [];
+    for (const n of ev) {
+      let remain = n.e - n.s, first = true;
+      while (remain > 0) {
+        const chunk = Math.min(bar - (p % bar), remain), pieces = split(chunk);
+        pieces.forEach((d, k) => {
+          const last = k === pieces.length - 1 && remain - chunk === 0;
+          m.push({ rest: !!n.rest, midi: n.midi, d, tieStop: !n.rest && !first, tieStart: !n.rest && !last });
+          first = false; p += d;
+        });
+        remain -= chunk;
+        if (p % bar === 0) { measures.push(m); m = []; }
+      }
+    }
+    return measures;
+  }
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  const TYPE = { 1: ['16th', 0], 2: ['eighth', 0], 3: ['eighth', 1], 4: ['quarter', 0], 6: ['quarter', 1], 8: ['half', 0], 12: ['half', 1], 16: ['whole', 0] };
+
+  function toMusicXML(q, opt) {
+    const { bpm, bar, title, clef, key } = opt, ka = keyAcc(key.fifths), ms = events(q, bar);
+    let x = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">\n<score-partwise version="3.1">\n<work><work-title>${esc(title || 'Melody')}</work-title></work>\n<part-list><score-part id="P1"><part-name>Voice</part-name><score-instrument id="P1-I1"><instrument-name>Voice</instrument-name></score-instrument></score-part></part-list>\n<part id="P1">\n`;
+    ms.forEach((m, i) => {
+      x += `<measure number="${i + 1}">\n`;
+      if (i === 0) {
+        x += `<attributes><divisions>4</divisions><key><fifths>${key.fifths}</fifths><mode>${key.minor ? 'minor' : 'major'}</mode></key><time><beats>${bar / 4}</beats><beat-type>4</beat-type></time><clef>${clef === 'bass' ? '<sign>F</sign><line>4</line>' : '<sign>G</sign><line>2</line>'}</clef></attributes>\n`;
+        x += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>\n`;
+      }
+      for (const n of m) {
+        const [type, dot] = TYPE[n.d];
+        x += '<note>';
+        if (n.rest) x += '<rest/>';
+        else {
+          const sp = spell(n.midi, key.fifths, ka), oct = Math.floor((n.midi - sp.a) / 12) - 1;
+          x += `<pitch><step>${sp.L}</step>${sp.a ? `<alter>${sp.a}</alter>` : ''}<octave>${oct}</octave></pitch>`;
+        }
+        x += `<duration>${n.d}</duration>`;
+        if (n.tieStop) x += '<tie type="stop"/>';
+        if (n.tieStart) x += '<tie type="start"/>';
+        x += `<voice>1</voice><type>${type}</type>${dot ? '<dot/>' : ''}`;
+        if (n.tieStop || n.tieStart) x += `<notations>${n.tieStop ? '<tied type="stop"/>' : ''}${n.tieStart ? '<tied type="start"/>' : ''}</notations>`;
+        x += '</note>\n';
+      }
+      if (i === ms.length - 1) x += '<barline location="right"><bar-style>light-heavy</bar-style></barline>\n';
+      x += '</measure>\n';
+    });
+    return x + '</part>\n</score-partwise>\n';
+  }
+
+  function toMIDI(q, opt) {
+    const tpq = 480, t16 = tpq / 4, b = [];
+    const vlq = v => { const a = [v & 127]; while ((v >>= 7)) a.unshift((v & 127) | 128); return a; };
+    const tr = [];
+    const us = Math.round(60000000 / opt.bpm);
+    tr.push(0, 0xff, 0x51, 3, (us >> 16) & 255, (us >> 8) & 255, us & 255);
+    tr.push(0, 0xff, 0x58, 4, opt.bar / 4, 2, 24, 8);
+    tr.push(0, 0xc0, opt.program || 0);
+    const evs = [];
+    for (const n of q) { evs.push([n.s * t16, 1, n.midi]); evs.push([n.e * t16, 0, n.midi]); }
+    evs.sort((a, c) => a[0] - c[0] || a[1] - c[1]);
+    let last = 0;
+    for (const [t, on, m] of evs) { tr.push(...vlq(t - last), on ? 0x90 : 0x80, m, on ? 90 : 0); last = t; }
+    tr.push(0, 0xff, 0x2f, 0);
+    const u32 = v => [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255];
+    b.push(0x4d, 0x54, 0x68, 0x64, ...u32(6), 0, 0, 0, 1, tpq >> 8, tpq & 255);
+    b.push(0x4d, 0x54, 0x72, 0x6b, ...u32(tr.length), ...tr);
+    return new Uint8Array(b);
+  }
+
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = u => { let c = 0xffffffff; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  // ZIP פשוט ללא דחיסה. files: [{name, data: Uint8Array}]
+  function zip(files) {
+    const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+    const le = (v, n) => { const a = []; for (let i = 0; i < n; i++) a.push((v >>> (8 * i)) & 255); return a; };
+    for (const f of files) {
+      const nm = enc.encode(f.name), c = crc32(f.data), sz = f.data.length;
+      const h = [0x50, 0x4b, 3, 4, ...le(20, 2), ...le(0x800, 2), 0, 0, 0, 0, 0x21, 0, ...le(c, 4), ...le(sz, 4), ...le(sz, 4), ...le(nm.length, 2), 0, 0];
+      parts.push(new Uint8Array(h), nm, f.data);
+      cen.push(new Uint8Array([0x50, 0x4b, 1, 2, ...le(20, 2), ...le(20, 2), ...le(0x800, 2), 0, 0, 0, 0, 0x21, 0, ...le(c, 4), ...le(sz, 4), ...le(sz, 4), ...le(nm.length, 2), 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, ...le(off, 4)]), nm);
+      off += h.length + nm.length + sz;
+    }
+    const cl = cen.reduce((a, p) => a + p.length, 0);
+    const end = new Uint8Array([0x50, 0x4b, 5, 6, 0, 0, 0, 0, ...le(files.length, 2), ...le(files.length, 2), ...le(cl, 4), ...le(off, 4), 0, 0]);
+    return new Blob([...parts, ...cen, end], { type: 'application/zip' });
+  }
+
+  return { track, segment, estimateTempo, estimateRhythm, quantize, detectKey, toABC, toMusicXML, toMIDI, zip, median, NAMES_HE, MAJ, MIN, events, spell, keyAcc };
+})();
+
+</script>
+<script>
+/* ---------- ציור דף התווים בעצמנו (בלי ספריות חיצוניות) ---------- */
+const Sheet = (() => {
+  const LET = 'CDEFGAB';
+  function prep(q, opt) {
+    const ka = Core.keyAcc(opt.key.fifths), ms = Core.events(q, opt.bar);
+    const bottom = opt.clef === 'bass' ? 18 : 30;
+    for (const m of ms) {
+      const state = {};
+      for (const e of m) {
+        e.dot = e.d === 3 || e.d === 6 || e.d === 12;
+        if (e.rest) continue;
+        const sp = Core.spell(e.midi, opt.key.fifths, ka), oct = Math.floor((e.midi - sp.a) / 12);
+        e.step = (oct - 1) * 7 + LET.indexOf(sp.L);
+        const k = sp.L + oct, cur = k in state ? state[k] : ka[sp.L];
+        e.acc = cur !== sp.a && !e.tieStop ? sp.a : null;
+        state[k] = sp.a;
+        e.up = e.step < bottom + 4;
+      }
+    }
+    return { ms, bottom };
+  }
+  function layout(q, opt, W, s) {
+    const { ms, bottom } = prep(q, opt), fifths = Math.abs(opt.key.fifths);
+    const head0 = s * (1.2 + 4.2 + fifths * 1.0 + 3.2), headN = s * (1.2 + 4.2 + fifths * 1.0 + 0.6);
+    const ew = e => s * (2.0 + 1.2 * Math.sqrt(e.d)) + (e.acc != null ? 1.4 * s : 0) + (e.dot ? .7 * s : 0);
+    const mw = ms.map(m => m.reduce((a, e) => a + ew(e), s * 1.2));
+    const lines = []; let cur = [], used = head0, L = 0;
+    ms.forEach((m, i) => {
+      if (cur.length && used + mw[i] > W) { lines.push({ ms: cur, head: L ? headN : head0, used }); L++; cur = []; used = headN; }
+      cur.push(i); used += mw[i];
+    });
+    if (cur.length) lines.push({ ms: cur, head: L ? headN : head0, used, last: true });
+    const titleH = opt.title ? s * 6 : s * 3.5, sysH = s * 13;
+    return { ms, bottom, lines, ew, mw, titleH, sysH, height: titleH + lines.length * sysH + s * 2 };
+  }
+  function clefPath(g, x, yRef, s, bass) {
+    const P = (dx, dy) => [x + dx * s, yRef + dy * s];
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    if (!bass) {
+      g.lineWidth = .2 * s; g.beginPath(); g.moveTo(...P(.1, .25));
+      g.bezierCurveTo(...P(.6, .2), ...P(.6, -.55), ...P(0, -.6));
+      g.bezierCurveTo(...P(-.8, -.6), ...P(-.95, .85), ...P(.1, .9));
+      g.bezierCurveTo(...P(1.15, .9), ...P(1.25, -.6), ...P(.3, -1.3));
+      g.bezierCurveTo(...P(-.35, -1.85), ...P(-.45, -2.7), ...P(0, -3.4));
+      g.bezierCurveTo(...P(.4, -3.95), ...P(.65, -3.0), ...P(.2, -2.55));
+      g.lineTo(...P(.05, 1.9));
+      g.bezierCurveTo(...P(0, 2.45), ...P(-.65, 2.45), ...P(-.55, 1.95));
+      g.stroke(); g.beginPath(); g.arc(...P(-.42, 1.95), .27 * s, 0, 7); g.fill();
+    } else {
+      g.beginPath(); g.arc(...P(0, 0), .34 * s, 0, 7); g.fill();
+      g.lineWidth = .24 * s; g.beginPath(); g.moveTo(...P(-.3, .05));
+      g.bezierCurveTo(...P(-.3, -1.15), ...P(1.65, -1.25), ...P(1.55, .2));
+      g.bezierCurveTo(...P(1.45, 1.5), ...P(.35, 2.3), ...P(-.55, 2.75)); g.stroke();
+      for (const dy of [-.5, .5]) { g.beginPath(); g.arc(...P(2.1, dy), .17 * s, 0, 7); g.fill(); }
+    }
+  }
+  function acc(g, a, x, y, s) {
+    g.lineCap = 'butt';
+    if (a === 1) {
+      g.lineWidth = .12 * s;
+      for (const dx of [-.22, .22]) { g.beginPath(); g.moveTo(x + dx * s, y - 1.25 * s); g.lineTo(x + dx * s, y + 1.25 * s); g.stroke(); }
+      g.lineWidth = .28 * s;
+      for (const dy of [-.4, .4]) { g.beginPath(); g.moveTo(x - .55 * s, y + (dy + .12) * s); g.lineTo(x + .55 * s, y + (dy - .12) * s); g.stroke(); }
+    } else if (a === -1) {
+      g.lineWidth = .13 * s; g.beginPath(); g.moveTo(x - .3 * s, y - 2 * s); g.lineTo(x - .3 * s, y + .5 * s);
+      g.bezierCurveTo(x + .8 * s, y - .05 * s, x + .55 * s, y - .95 * s, x - .3 * s, y - .25 * s); g.stroke();
+    } else {
+      g.lineWidth = .12 * s;
+      g.beginPath(); g.moveTo(x - .28 * s, y - 1.3 * s); g.lineTo(x - .28 * s, y + .55 * s); g.stroke();
+      g.beginPath(); g.moveTo(x + .28 * s, y - .55 * s); g.lineTo(x + .28 * s, y + 1.3 * s); g.stroke();
+      g.lineWidth = .26 * s;
+      for (const dy of [-.35, .35]) { g.beginPath(); g.moveTo(x - .28 * s, y + (dy + .1) * s); g.lineTo(x + .28 * s, y + (dy - .1) * s); g.stroke(); }
+    }
+  }
+  function rest(g, d, x, y0, s) {
+    const ym = y0 + 2 * s; g.lineCap = 'round'; g.lineJoin = 'round';
+    if (d >= 16) g.fillRect(x - .6 * s, y0 + s, 1.2 * s, .5 * s);
+    else if (d >= 8) g.fillRect(x - .6 * s, ym - .5 * s, 1.2 * s, .5 * s);
+    else if (d >= 4) {
+      g.lineWidth = .3 * s; g.beginPath(); g.moveTo(x - .2 * s, ym - 1.5 * s); g.lineTo(x + .4 * s, ym - .7 * s); g.lineTo(x - .2 * s, ym + .1 * s); g.lineTo(x + .4 * s, ym + .8 * s);
+      g.bezierCurveTo(x - .3 * s, ym + .5 * s, x - .4 * s, ym + 1.2 * s, x + .1 * s, ym + 1.6 * s); g.stroke();
+    } else {
+      const n = d === 1 ? 2 : 1; g.lineWidth = .14 * s;
+      g.beginPath(); g.moveTo(x + .45 * s, ym - .7 * s); g.lineTo(x - .05 * s, ym + (n === 2 ? 2 : 1.1) * s); g.stroke();
+      for (let k = 0; k < n; k++) {
+        const yy = ym - .5 * s + k * s;
+        g.beginPath(); g.arc(x - .3 * s, yy, .24 * s, 0, 7); g.fill();
+        g.beginPath(); g.moveTo(x - .3 * s, yy + .1 * s); g.quadraticCurveTo(x + .1 * s, yy + .35 * s, x + .45 * s - k * .2 * s, yy - .2 * s); g.stroke();
+      }
+    }
+  }
+  // מצייר על canvas; מחזיר את גבולות השורות (לחלוקה לעמודים)
+  function draw(canvas, q, opt, cssW, s, dpr) {
+    const W = cssW - 2 * s * 1.5, X0 = s * 1.5;
+    const Lo = layout(q, opt, W, s);
+    canvas.width = Math.ceil(cssW * dpr); canvas.height = Math.ceil(Lo.height * dpr);
+    canvas.style.width = cssW + 'px'; canvas.style.height = Lo.height + 'px';
+    const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#fff'; g.fillRect(0, 0, cssW, Lo.height);
+    g.fillStyle = g.strokeStyle = '#111';
+    if (opt.title) { g.font = `700 ${2.4 * s}px Rubik, Heebo, Arial, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.direction = 'rtl'; g.fillText(opt.title, cssW / 2, s * 2.4); g.direction = 'ltr'; }
+    // סימן קצב
+    { const ty = Lo.titleH - s * 1.0, tx = X0 + s;
+      g.save(); g.translate(tx, ty); g.rotate(-.35); g.beginPath(); g.ellipse(0, 0, .55 * s, .4 * s, 0, 0, 7); g.fill(); g.restore();
+      g.lineWidth = .12 * s; g.beginPath(); g.moveTo(tx + .5 * s, ty); g.lineTo(tx + .5 * s, ty - 2.6 * s); g.stroke();
+      g.font = `600 ${1.6 * s}px Heebo, Arial, sans-serif`; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText('= ' + opt.bpm, tx + 1.3 * s, ty - .3 * s); }
+    const { bottom } = Lo, sysBounds = [], tieFrom = { v: null };
+    const ksSteps = opt.key.fifths > 0 ? [38, 35, 39, 36, 33, 37, 34] : [34, 37, 33, 36, 32, 35, 31];
+    Lo.lines.forEach((ln, li) => {
+      const top = Lo.titleH + li * Lo.sysH, y0 = top + s * 4.5, yB = y0 + 4 * s;
+      const Y = st => yB - (st - bottom) * s / 2;
+      sysBounds.push([top, top + Lo.sysH]);
+      const fill = ln.ms.reduce((a, i) => a + Lo.mw[i], 0), avail = W - ln.head;
+      const k = ln.last && fill < avail * .7 ? 1 : avail / fill;
+      const xEnd = ln.last && k === 1 ? X0 + ln.head + fill : X0 + W;
+      g.lineWidth = Math.max(1, .1 * s);
+      for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(X0, y0 + i * s); g.lineTo(xEnd, y0 + i * s); g.stroke(); }
+      g.beginPath(); g.moveTo(X0, y0); g.lineTo(X0, yB); g.stroke();
+      let x = X0 + s * 1.2;
+      clefPath(g, x + s, opt.clef === 'bass' ? y0 + s : y0 + 3 * s, s, opt.clef === 'bass');
+      x += s * 4.2;
+      const n = Math.abs(opt.key.fifths), off = opt.clef === 'bass' ? -14 : 0;
+      for (let i = 0; i < n; i++) { acc(g, opt.key.fifths > 0 ? 1 : -1, x + s * .5, Y(ksSteps[i] + off), s); x += s; }
+      if (li === 0) {
+        g.font = `900 ${2.5 * s}px Georgia, "Times New Roman", serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(String(opt.bar / 4), x + s * 1.3, y0 + s * 1.05); g.fillText('4', x + s * 1.3, y0 + s * 3.05);
+        x += s * 3.2;
+      } else x += s * .6;
+      if (tieFrom.v) { const t = tieFrom.v; tieArc(g, x - s * .5, t.y, x + s * .3, t.y, t.up, s); }
+      ln.ms.forEach(mi => {
+        const m = Lo.ms[mi];
+        x += s * 1.2 * k;
+        for (const e of m) {
+          const w = Lo.ew(e) * k, cx = x + (e.acc != null ? 1.4 * s : 0) + s * .9;
+          if (e.rest) { rest(g, e.d, cx, y0, s); if (e.dot) { g.beginPath(); g.arc(cx + 1.1 * s, y0 + 1.5 * s, .18 * s, 0, 7); g.fill(); } }
+          else {
+            const y = Y(e.step);
+            g.lineWidth = Math.max(1, .1 * s);
+            for (let st = bottom - 2; st >= e.step; st -= 2) { g.beginPath(); g.moveTo(cx - s, Y(st)); g.lineTo(cx + s, Y(st)); g.stroke(); }
+            for (let st = bottom + 10; st <= e.step; st += 2) { g.beginPath(); g.moveTo(cx - s, Y(st)); g.lineTo(cx + s, Y(st)); g.stroke(); }
+            if (e.acc != null) acc(g, e.acc, cx - 1.6 * s, y, s);
+            g.save(); g.translate(cx, y); g.rotate(-.35); g.beginPath(); g.ellipse(0, 0, .62 * s, .43 * s, 0, 0, 7);
+            if (e.d >= 8) { g.lineWidth = .16 * s; g.stroke(); } else g.fill(); g.restore();
+            if (e.d < 16) {
+              const sx = e.up ? cx + .56 * s : cx - .56 * s, ey = e.up ? y - 3.5 * s : y + 3.5 * s;
+              g.lineWidth = .12 * s; g.lineCap = 'butt'; g.beginPath(); g.moveTo(sx, y); g.lineTo(sx, ey); g.stroke();
+              const fl = e.d === 1 ? 2 : e.d <= 3 ? 1 : 0, dir = e.up ? 1 : -1;
+              g.lineWidth = .2 * s; g.lineCap = 'round';
+              for (let f = 0; f < fl; f++) {
+                const fy = ey + dir * f * .9 * s;
+                g.beginPath(); g.moveTo(sx, fy); g.bezierCurveTo(sx + .2 * s, fy + dir * .9 * s, sx + 1.15 * s, fy + dir * 1.3 * s, sx + .85 * s, fy + dir * 2.4 * s); g.stroke();
+              }
+            }
+            if (e.dot) { const onLine = (e.step - bottom) % 2 === 0; g.beginPath(); g.arc(cx + 1.1 * s, y - (onLine ? .5 * s : 0), .18 * s, 0, 7); g.fill(); }
+            if (e.tieStop && tieFrom.v && tieFrom.v.line === li) tieArc(g, tieFrom.v.x, y, cx, y, e.up, s);
+            tieFrom.v = e.tieStart ? { x: cx, y, up: e.up, line: li } : null;
+          }
+          x += w;
+        }
+        const isLast = mi === Lo.ms.length - 1;
+        g.lineWidth = Math.max(1, .12 * s); g.beginPath(); g.moveTo(isLast ? x - .6 * s : x, y0); g.lineTo(isLast ? x - .6 * s : x, yB); g.stroke();
+        if (isLast) g.fillRect(x - .35 * s, y0, .45 * s, 4 * s);
+      });
+      if (tieFrom.v && tieFrom.v.line === li) { const t = tieFrom.v; tieArc(g, t.x, t.y, xEnd - s * .3, t.y, t.up, s); }
+    });
+    return { sysBounds, titleH: Lo.titleH, height: Lo.height };
+  }
+  function tieArc(g, x1, y1, x2, y2, up, s) {
+    const dir = up ? 1 : -1, oy = dir * .7 * s;
+    g.lineWidth = .14 * s; g.beginPath(); g.moveTo(x1 + .4 * s, y1 + oy); g.quadraticCurveTo((x1 + x2) / 2, y1 + oy + dir * .9 * s, x2 - .4 * s, y2 + oy); g.stroke();
+  }
+  return { draw };
+})();
+
+/* ---------- PDF פשוט עם תמונות JPEG ---------- */
+function makePDF(pages) {
+  const enc = new TextEncoder(), chunks = [], offs = []; let len = 0;
+  const put = x => { const u = typeof x === 'string' ? enc.encode(x) : x; chunks.push(u); len += u.length; };
+  const obj = (n, body) => { offs[n] = len; put(`${n} 0 obj\n`); body(); put('\nendobj\n'); };
+  const PW = 595.28, PH = 841.89, n = pages.length;
+  put('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+  obj(1, () => put('<< /Type /Catalog /Pages 2 0 R >>'));
+  obj(2, () => put(`<< /Type /Pages /Count ${n} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ')}] >>`));
+  pages.forEach((p, i) => {
+    const b = 3 + i * 3, content = `q ${p.dw.toFixed(2)} 0 0 ${p.dh.toFixed(2)} ${p.x.toFixed(2)} ${(PH - p.y - p.dh).toFixed(2)} cm /Im0 Do Q`;
+    obj(b, () => put(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PW} ${PH}] /Resources << /XObject << /Im0 ${b + 2} 0 R >> >> /Contents ${b + 1} 0 R >>`));
+    obj(b + 1, () => { put(`<< /Length ${content.length} >>\nstream\n`); put(content); put('\nendstream'); });
+    obj(b + 2, () => { put(`<< /Type /XObject /Subtype /Image /Width ${p.w} /Height ${p.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${p.jpg.length} >>\nstream\n`); put(p.jpg); put('\nendstream'); });
+  });
+  const total = 3 + n * 3, xref = len;
+  let x = `xref\n0 ${total}\n0000000000 65535 f \n`;
+  for (let i = 1; i < total; i++) x += String(offs[i]).padStart(10, '0') + ' 00000 n \n';
+  put(x + `trailer\n<< /Size ${total} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(chunks, { type: 'application/pdf' });
+}
+
+</script>
+<script>
+addEventListener('error', e => { const m = document.getElementById('msg'); if (m) m.textContent = 'שגיאה: ' + (e.message || e); });
+addEventListener('unhandledrejection', e => { const m = document.getElementById('msg'); if (m) m.textContent = 'שגיאה: ' + ((e.reason && e.reason.message) || e.reason); });
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const S = { notes: [], frames: [], hopSec: 0.0116, buffer: null, q: [], opt: null, abc: '', snd: 'piano', playing: null, autoClef: 'treble' };
+let actx = null;
+const ctx = () => (actx ||= new (window.AudioContext || window.webkitAudioContext)());
+
+for (let i = 12; i >= -12; i--) $('tr').insertAdjacentHTML('beforeend', `<option value="${i}"${i === 0 ? ' selected' : ''}>${i > 0 ? '+' + i : i}${i === 12 ? ' (אוקטבה)' : i === -12 ? ' (אוקטבה)' : ''}</option>`);
+
+for (const minor of [false, true]) for (let f = -6; f <= 6; f++) {
+  const maj = ((f * 7) % 12 + 12) % 12, tonic = minor ? (maj + 9) % 12 : maj;
+  $('key').insertAdjacentHTML('beforeend', `<option value="${minor ? 1 : 0}:${f}">${Core.NAMES_HE[tonic]} ${minor ? 'מינור' : 'מז׳ור'}</option>`);
+}
+const toast = t => { $('toast').textContent = t; };
+const status = (t, p) => { $('msg').textContent = t; $('bar').style.display = p == null ? 'none' : 'block'; if (p != null) $('bar').firstElementChild.style.width = Math.round(p * 100) + '%'; };
+
+/* ---------- ניתוח ב-Worker ---------- */
+const workerSrc = $('core').textContent + `
+onmessage = e => {
+  const { x, sr } = e.data;
+  const r = Core.track(x, sr, p => postMessage({ p }));
+  const s = Core.segment(r.frames, r.hopSec);
+  postMessage({ done: true, frames: r.frames, hopSec: r.hopSec, notes: s.notes, bpm: Core.estimateTempo(s.notes) });
+};`;
+let worker;
+function analyze(x, sr) {
+  return new Promise((res, rej) => {
+    try { worker ||= new Worker(URL.createObjectURL(new Blob([workerSrc], { type: 'text/javascript' }))); }
+    catch (e) { worker = null; }
+    if (!worker) { // גיבוי: בלי Worker
+      const r = Core.track(x, sr), s = Core.segment(r.frames, r.hopSec);
+      return res({ frames: r.frames, hopSec: r.hopSec, notes: s.notes, bpm: Core.estimateTempo(s.notes) });
+    }
+    worker.onmessage = e => { if (e.data.done) res(e.data); else status('מנתח את השירה…', e.data.p); };
+    const copy = x.slice();
+    worker.onerror = () => { worker = null; try { const r = Core.track(copy, sr), s = Core.segment(r.frames, r.hopSec); res({ frames: r.frames, hopSec: r.hopSec, notes: s.notes, bpm: Core.estimateTempo(s.notes) }); } catch (e) { rej(e); } };
+    worker.postMessage({ x, sr }, [x.buffer]);
+  });
+}
+
+function mono(buf) {
+  const n = buf.length, out = new Float32Array(n);
+  for (let c = 0; c < buf.numberOfChannels; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) out[i] += d[i] / buf.numberOfChannels; }
+  return out;
+}
+
+async function handleFile(file) {
+  if (!file) return;
+  stop();
+  status('קורא את ההקלטה… ' + (file.name || ''), 0);
+  try {
+    const ab = await file.arrayBuffer();
+    const buf = await new Promise((ok, no) => { const p = ctx().decodeAudioData(ab, ok, no); if (p && p.then) p.then(ok, no); });
+    if (buf.duration > 600) throw new Error('long');
+    S.buffer = buf; S.demo = null;
+    const nm = (file.name || '').replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ').trim();
+    if (nm) $('ttl').value = nm;
+    await run(mono(buf), buf.sampleRate);
+    $('sampleNote').style.display = 'none';
+    if (!S.notes.length) status('לא זוהו צלילים. נסו לשיר חזק וברור יותר, קרוב לטלפון.');
+  } catch (e) {
+    status(e && e.message === 'long' ? 'ההקלטה ארוכה מדי (עד 10 דקות).' : `לא הצלחתי לקרוא את הקובץ (${file.name || 'ללא שם'}, ${file.type || 'סוג לא ידוע'}). נסו הקלטה בפורמט m4a, mp3 או wav. [${(e && (e.name || e.message)) || e}]`);
+  }
+}
+/* ---------- הקלטה ישירה מהמיקרופון ---------- */
+let rec = null;
+$('micBtn').onclick = async () => {
+  if (rec) return stopRec();
+  stop();
+  if (!navigator.mediaDevices?.getUserMedia) return status('הדפדפן לא מאפשר הקלטה כאן. פתחו את האתר בכתובת https בספארי או בכרום.');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const a = ctx(); try { await a.resume(); } catch (e) {}
+    const src = a.createMediaStreamSource(stream), proc = a.createScriptProcessor(4096, 1, 1), mute = a.createGain();
+    mute.gain.value = 0;
+    const r = rec = { stream, src, proc, mute, chunks: [], t0: Date.now(), sr: a.sampleRate, lvl: 0 };
+    proc.onaudioprocess = e => {
+      const d = e.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(d));
+      let m = 0; for (let i = 0; i < d.length; i += 8) m = Math.max(m, Math.abs(d[i])); r.lvl = Math.max(m, r.lvl * .85);
+    };
+    src.connect(proc); proc.connect(mute); mute.connect(a.destination);
+    r.timer = setInterval(() => { const s = Math.floor((Date.now() - r.t0) / 1000); status(`מקליט… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, Math.min(1, r.lvl * 1.6)); if (s >= 600) stopRec(); }, 100);
+    $('micBtn').textContent = '■ עצור הקלטה';
+    status('מקליט… 0:00', 0);
+  } catch (e) {
+    status('אין גישה למיקרופון. אשרו גישה למיקרופון בדפדפן ונסו שוב.');
+  }
+};
+function stopRec() {
+  const r = rec; if (!r) return; rec = null;
+  clearInterval(r.timer);
+  try { r.proc.disconnect(); r.src.disconnect(); r.mute.disconnect(); } catch (e) {}
+  r.stream.getTracks().forEach(t => t.stop());
+  $('micBtn').textContent = 'שירו עכשיו';
+  const n = r.chunks.reduce((s, c) => s + c.length, 0);
+  if (n < r.sr * 0.5) return status('ההקלטה קצרה מדי.');
+  const x = new Float32Array(n); let o = 0; for (const c of r.chunks) { x.set(c, o); o += c.length; }
+  const buf = ctx().createBuffer(1, n, r.sr); buf.getChannelData(0).set(x);
+  S.buffer = buf; S.demo = null; $('sampleNote').style.display = 'none';
+  $('ttl').value = 'הקלטה ' + new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+  run(x, r.sr).then(() => { if (!S.notes.length) status('לא זוהו צלילים. נסו לשיר חזק וברור יותר, קרוב לטלפון.'); });
+}
+$('fileIn').addEventListener('change', e => handleFile(e.target.files[0]));
+
+async function run(x, sr) {
+  status('מנתח את השירה…', 0);
+  const r = await analyze(x, sr);
+  S.frames = r.frames; S.hopSec = r.hopSec; S.notes = r.notes;
+  const mids = r.notes.map(n => n.midi);
+  S.autoClef = mids.length && Core.median(mids) < 57 ? 'bass' : 'treble';
+  const R = Core.estimateRhythm(r.notes);
+  $('bpm').value = R.bpm; S.autoGrid = R.grid;
+  status(r.notes.length ? `זוהו ${r.notes.length} צלילים` : 'לא זוהו צלילים');
+  render();
+}
+
+/* ---------- בניית התווים ---------- */
+function build() {
+  const bpm = Math.max(30, Math.min(240, +$('bpm').value || 90));
+  const tr = +$('tr').value;
+  const gv = $('grid').value, grid = gv === 'auto' ? (S.autoGrid || 2) : +gv;
+  S.grid = grid;
+  const q = Core.quantize(S.notes, bpm, grid).map(n => ({ ...n, midi: n.midi + tr }));
+  let key = Core.detectKey(q);
+  const kv = $('key').value;
+  if (kv !== 'auto') {
+    const [mi, f] = kv.split(':').map(Number), minor = !!mi;
+    key = { fifths: f, minor, abc: (minor ? Core.MIN : Core.MAJ)[f], he: $('key').selectedOptions[0].textContent };
+  }
+  const cl = $('clef').value;
+  let clef = cl === 'auto' ? S.autoClef : cl;
+  if (cl === 'auto' && tr) { const m = q.map(n => n.midi); clef = m.length && Core.median(m) < 57 ? 'bass' : 'treble'; }
+  const opt = { bpm, bar: +$('ts').value, title: $('ttl').value.trim(), clef, key };
+  return { q, opt };
+}
+
+function vals(q) {
+  const names = { 1: 'שש-עשריות', 2: 'שמיניות', 3: 'שמיניות מנוקדות', 4: 'רבעים', 6: 'רבעים מנוקדים', 8: 'חצאים', 12: 'חצאים מנוקדים', 16: 'שלמים' };
+  const seen = new Set(); for (const m of Core.events(q, S.opt.bar)) for (const e of m) if (!e.rest) seen.add(e.d);
+  return [...seen].sort((x, y) => x - y).map(d => names[d]).join(', ');
+}
+function render() {
+  const { q, opt } = build();
+  S.q = q; S.opt = opt;
+  S.abc = Core.toABC(q, opt);
+  $('chips').innerHTML = q.length ? `<span class="chip">סולם: <b>${opt.key.he}</b></span><span class="chip">קצב: <b>${opt.bpm}</b></span><span class="chip">ערכים: <b>${vals(q)}</b></span><span class="chip">תיבות: <b>${Math.ceil(q[q.length - 1].e / opt.bar)}</b></span>` : '';
+  drawSheet();
+  drawPitch();
+}
+['ts', 'grid', 'clef', 'tr', 'key'].forEach(id => $(id).addEventListener('change', render));
+['bpm', 'ttl'].forEach(id => $(id).addEventListener('input', () => { clearTimeout(S.t); S.t = setTimeout(render, 250); }));
+$('half').onclick = () => { $('bpm').value = Math.max(30, Math.round($('bpm').value / 2)); render(); };
+$('dbl').onclick = () => { $('bpm').value = Math.min(240, Math.round($('bpm').value * 2)); render(); };
+
+function drawSheet() {
+  const host = $('sheet');
+  if (!S.q.length) { host.innerHTML = '<div class="empty">התווים יופיעו כאן</div>'; return; }
+  let c = host.querySelector('canvas');
+  if (!c) { host.innerHTML = ''; c = document.createElement('canvas'); host.appendChild(c); }
+  const w = host.clientWidth - 10, s = Math.max(7, Math.min(11, w / 62));
+  try { Sheet.draw(c, S.q, S.opt, w, s, window.devicePixelRatio || 1); }
+  catch (e) { host.innerHTML = '<div class="empty">שגיאה בציור התווים: ' + String(e && e.message).replace(/[<>&]/g, '') + '</div>'; }
+}
+let lastW = 0;
+new ResizeObserver(() => { const w = $('sheet').clientWidth; if (Math.abs(w - lastW) > 4) { lastW = w; drawSheet(); } }).observe($('sheet'));
+
+/* ---------- גרף גובה הצליל ---------- */
+const pc = $('pc');
+function drawPitch(head) {
+  const w = pc.clientWidth, h = pc.clientHeight, dpr = window.devicePixelRatio || 1;
+  pc.width = w * dpr; pc.height = h * dpr;
+  const g = pc.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  const cs = getComputedStyle(document.body), ink = cs.color, line = cs.getPropertyValue('--line');
+  const v = S.frames.filter(f => !isNaN(f.midi));
+  if (!v.length) return;
+  const mids = S.notes.map(n => n.midi).concat(v.map(f => Math.round(f.midi)));
+  let lo = Math.min(...mids) - 2, hi = Math.max(...mids) + 2;
+  if (hi - lo < 12) { const c = (hi + lo) / 2; lo = c - 6; hi = c + 6; }
+  const T = S.frames[S.frames.length - 1].t || 1, pad = 34;
+  const X = t => pad + (t / T) * (w - pad - 10), Y = m => h - 10 - ((m - lo) / (hi - lo)) * (h - 20);
+  g.font = '11px Heebo, sans-serif'; g.textAlign = 'right';
+  for (let m = Math.ceil(lo); m <= hi; m++) {
+    g.strokeStyle = line; g.globalAlpha = m % 12 === 0 ? 1 : .5; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(pad, Y(m)); g.lineTo(w - 4, Y(m)); g.stroke();
+    if (m % 12 === 0 || hi - lo <= 14) { g.globalAlpha = .7; g.fillStyle = ink; g.fillText(Core.NAMES_HE[((m % 12) + 12) % 12], pad - 4, Y(m) + 4); }
+  }
+  g.globalAlpha = 1;
+  const off = S.notes.length ? S.notes.reduce((a, n) => a + (n.pf - n.midi), 0) / S.notes.length : 0;
+  for (const n of S.notes) {
+    const x0 = X(n.start), x1 = X(n.end), y = Y(n.midi);
+    g.fillStyle = '#d93a2b'; g.globalAlpha = .85;
+    g.beginPath(); g.roundRect ? g.roundRect(x0, y - 5, Math.max(3, x1 - x0), 10, 4) : g.rect(x0, y - 5, Math.max(3, x1 - x0), 10); g.fill();
+  }
+  g.globalAlpha = .55; g.fillStyle = ink;
+  for (const f of v) g.fillRect(X(f.t) - 1, Y(f.midi - off) - 1, 2, 2);
+  g.globalAlpha = 1;
+  if (head != null) { g.strokeStyle = '#2446a8'; g.lineWidth = 2; g.beginPath(); g.moveTo(X(head), 4); g.lineTo(X(head), h - 4); g.stroke(); }
+}
+const ro = new ResizeObserver(() => drawPitch()); ro.observe(pc);
+
+/* ---------- נגינה ---------- */
+const PIANO = (() => { let w; return a => w ||= a.createPeriodicWave(new Float32Array([0, 1, .55, .3, .22, .12, .08, .05, .03]), new Float32Array(9)); })();
+function pianoNote(a, out, f, t, d) {
+  const o = a.createOscillator(), o2 = a.createOscillator(), lp = a.createBiquadFilter(), g = a.createGain();
+  o.setPeriodicWave(PIANO(a)); o2.setPeriodicWave(PIANO(a));
+  o.frequency.value = f; o2.frequency.value = f * 1.0015;
+  lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(9000, f * 14), t); lp.frequency.exponentialRampToValueAtTime(Math.max(400, f * 2.5), t + 1.2);
+  const end = t + d + 0.25;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.32, t + .006);
+  g.gain.exponentialRampToValueAtTime(.12, t + .35); g.gain.exponentialRampToValueAtTime(.05, t + Math.max(.4, d));
+  g.gain.setValueAtTime(.05, t + d); g.gain.exponentialRampToValueAtTime(.0001, end);
+  o.connect(lp); o2.connect(lp); lp.connect(g); g.connect(out);
+  o.start(t); o2.start(t); o.stop(end); o2.stop(end);
+  return [o, o2];
+}
+function voiceNote(a, out, f, t, d) {
+  const o = a.createOscillator(), lfo = a.createOscillator(), lg = a.createGain(), g = a.createGain(), mix = a.createGain();
+  o.type = 'sawtooth'; o.frequency.value = f;
+  lfo.frequency.value = 5.3; lg.gain.setValueAtTime(0, t); lg.gain.linearRampToValueAtTime(f * 0.012, t + Math.min(.4, d * .6));
+  lfo.connect(lg); lg.connect(o.frequency);
+  const F = [[800, 1, 6], [1150, .5, 8], [2900, .25, 12], [3900, .1, 14]];
+  for (const [fr, amp, Q] of F) { const bp = a.createBiquadFilter(), ga = a.createGain(); bp.type = 'bandpass'; bp.frequency.value = fr; bp.Q.value = Q; ga.gain.value = amp * 3; o.connect(bp); bp.connect(ga); ga.connect(mix); }
+  const end = t + d + 0.12;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.35, t + .06); g.gain.setValueAtTime(.35, t + d - .02); g.gain.linearRampToValueAtTime(0, end);
+  mix.connect(g); g.connect(out);
+  o.start(t); lfo.start(t); o.stop(end); lfo.stop(end);
+  return [o, lfo];
+}
+// באייפון: מאפשר צליל גם כשהמתג הצדדי על שקט
+let unlocked = false;
+function unlock() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  if (unlocked) return; unlocked = true;
+  try {
+    const n = 4410, b = new ArrayBuffer(44 + n * 2), d = new DataView(b), w = (o, s) => [...s].forEach((c, i) => d.setUint8(o + i, c.charCodeAt(0)));
+    w(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+    d.setUint32(24, 44100, true); d.setUint32(28, 88200, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); w(36, 'data'); d.setUint32(40, n * 2, true);
+    const el = new Audio(URL.createObjectURL(new Blob([b], { type: 'audio/wav' })));
+    el.setAttribute('playsinline', ''); el.loop = true; el.volume = 0.01;
+    el.play().catch(() => {});
+    S.keep = el;
+  } catch (e) {}
+}
+function stop() {
+  if (!S.playing) return;
+  S.playing.nodes.forEach(n => { try { n.stop(); } catch (e) {} });
+  try { S.playing.out.disconnect(); } catch (e) {}
+  cancelAnimationFrame(S.playing.raf); clearTimeout(S.playing.to);
+  S.playing = null; $('play').textContent = '▶ נגן'; drawPitch();
+}
+$('play').onclick = async () => {
+  if (S.playing) return stop();
+  unlock();
+  const a = ctx(); try { await a.resume(); } catch (e) {}
+  const out = a.createGain(); out.gain.value = .9; out.connect(a.destination);
+  const t0 = a.currentTime + .08, nodes = []; let dur, map;
+  if (S.snd === 'orig') {
+    if (!S.buffer && S.demo) { const bf = a.createBuffer(1, S.demo.x.length, S.demo.sr); bf.getChannelData(0).set(S.demo.x); S.buffer = bf; }
+    if (!S.buffer) { toast('אין הקלטה לנגן.'); out.disconnect(); return; }
+    const s = a.createBufferSource(); s.buffer = S.buffer; s.connect(out); s.start(t0); nodes.push(s);
+    dur = S.buffer.duration; map = el => el;
+  } else {
+    if (!S.q.length) { out.disconnect(); return; }
+    const u = 60 / S.opt.bpm / 4, fn = S.snd === 'voice' ? voiceNote : pianoNote;
+    for (const n of S.q) nodes.push(...fn(a, out, 440 * 2 ** ((n.midi - 69) / 12), t0 + n.s * u, (n.e - n.s) * u));
+    dur = S.q[S.q.length - 1].e * u + .4;
+    const first = S.notes[0]?.start || 0, span = (S.notes[S.notes.length - 1]?.end || 1) - first, qspan = S.q[S.q.length - 1].e * u;
+    map = el => first + el * span / qspan;
+  }
+  S.playing = { nodes, out };
+  $('play').textContent = '■ עצור';
+  const tick = () => { if (!S.playing) return; drawPitch(map(a.currentTime - t0)); S.playing.raf = requestAnimationFrame(tick); };
+  tick();
+  S.playing.to = setTimeout(stop, (dur + .3) * 1000);
+};
+document.querySelectorAll('[data-snd]').forEach(b => b.onclick = () => {
+  S.snd = b.dataset.snd;
+  document.querySelectorAll('[data-snd]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  if (S.playing) { stop(); $('play').click(); }
+});
+
+/* ---------- ייצוא ---------- */
+const fname = () => ($('ttl').value.trim() || 'מנגינה').replace(/[^\p{L}\p{N} _.-]/gu, '').replace(/\s+/g, ' ').slice(0, 60) || 'מנגינה';
+async function save(filename, data) {
+  try {
+    const blob = data instanceof Blob ? data : new Blob([data]);
+    const url = URL.createObjectURL(blob), el = document.createElement('a');
+    el.href = url; el.download = filename; document.body.appendChild(el); el.click(); el.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast('הורד: ' + filename);
+  } catch (e) { toast('ההורדה לא הצליחה.'); }
+}
+
+$('pdf').onclick = async () => {
+  if (!S.q.length) return toast('אין עדיין תווים לייצוא.');
+  toast('מכין PDF…');
+  try {
+    const c = document.createElement('canvas'), cssW = 1000, s = 11, dpr = 2;
+    const r = Sheet.draw(c, S.q, S.opt, cssW, s, dpr);
+    const PW = 595.28, PH = 841.89, M = 36, dw = PW - 2 * M, sc = dw / cssW, maxH = (PH - 2 * M) / sc;
+    const pages = []; let start = 0, end = r.titleH;
+    const cut = (a, b) => {
+      const p = document.createElement('canvas'); p.width = c.width; p.height = Math.ceil((b - a) * dpr);
+      const pg = p.getContext('2d'); pg.fillStyle = '#fff'; pg.fillRect(0, 0, p.width, p.height);
+      pg.drawImage(c, 0, a * dpr, c.width, p.height, 0, 0, c.width, p.height);
+      const b64 = p.toDataURL('image/jpeg', .92).split(',')[1], bin = atob(b64), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      pages.push({ jpg: u, w: p.width, h: p.height, x: M, y: M, dw, dh: (b - a) * sc });
+    };
+    for (const [t, b] of r.sysBounds) { if (b - start > maxH && end > start) { cut(start, end); start = t; } end = b; }
+    cut(start, Math.min(r.height, end + s * 2));
+    await save(fname() + '.pdf', makePDF(pages));
+  } catch (e) { toast('יצירת ה-PDF נכשלה: ' + (e && e.message)); }
+};
+$('mscore').onclick = async () => {
+  if (!S.q.length) return toast('אין עדיין תווים לייצוא.');
+  const enc = new TextEncoder(), n = fname();
+  const blob = Core.zip([
+    { name: n + '.musicxml', data: enc.encode(Core.toMusicXML(S.q, S.opt)) },
+    { name: n + '.mid', data: Core.toMIDI(S.q, S.opt) },
+    { name: n + '.abc', data: enc.encode(S.abc) }
+  ]);
+  await save(n + '.zip', blob);
+};
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(S.abc); toast('קוד ה-ABC הועתק.'); } catch (e) { toast('ההעתקה נחסמה.'); }
+};
+
+/* ---------- דוגמה ---------- */
+function demo() {
+  const sr = 22050, bpm = 104, beat = 60 / bpm;
+  const mel = [[67,1],[64,1],[64,2],[65,1],[62,1],[62,2],[60,1],[62,1],[64,1],[65,1],[67,1],[67,1],[67,2]];
+  const x = new Float32Array(Math.ceil((mel.reduce((a, b) => a + b[1], 0) * beat + .6) * sr));
+  let t = .25, ph = 0;
+  for (const [m, b] of mel) {
+    const d = b * beat * .86, f0 = 440 * 2 ** ((m - 69 + .15) / 12), s0 = Math.floor(t * sr), n = Math.floor(d * sr);
+    for (let i = 0; i < n; i++) {
+      const tt = i / sr, f = f0 * (1 + .007 * Math.sin(2 * Math.PI * 5.4 * tt) * Math.min(1, tt / .25));
+      ph += 2 * Math.PI * f / sr;
+      const env = Math.min(1, tt / .04) * Math.min(1, (n - i) / sr / .05);
+      let v = 0; for (let h = 1; h <= 7; h++) v += Math.sin(h * ph) * (h === 3 ? .5 : 1) / h;
+      x[s0 + i] += .28 * env * v;
+    }
+    t += b * beat;
+  }
+  for (let i = 0; i < x.length; i++) x[i] += .004 * (Math.random() - .5);
+  $('ttl').value = 'יונתן הקטן';
+  S.demo = { x: x.slice(), sr };
+  run(x, sr);
+}
+demo();
+}
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
