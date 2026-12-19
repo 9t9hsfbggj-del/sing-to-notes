@@ -794,17 +794,23 @@ $('micBtn').onclick = async () => {
   if (rec) return stopRec();
   stop();
   if (!navigator.mediaDevices?.getUserMedia) return status('הדפדפן לא מאפשר הקלטה כאן. פתחו את האתר בכתובת https בספארי או בכרום.');
+  try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
+  const a = ctx(); const resumeP = a.resume().catch(() => {}); // חייב לקרות מיד בלחיצה
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
-    const a = ctx(); try { await a.resume(); } catch (e) {}
-    const src = a.createMediaStreamSource(stream), proc = a.createScriptProcessor(4096, 1, 1), mute = a.createGain();
-    mute.gain.value = 0;
-    const r = rec = { stream, src, proc, mute, chunks: [], t0: Date.now(), sr: a.sampleRate, lvl: 0 };
-    proc.onaudioprocess = e => {
-      const d = e.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(d));
-      let m = 0; for (let i = 0; i < d.length; i += 8) m = Math.max(m, Math.abs(d[i])); r.lvl = Math.max(m, r.lvl * .85);
-    };
-    src.connect(proc); proc.connect(mute); mute.connect(a.destination);
+    await resumeP; if (a.state !== 'running') { try { await a.resume(); } catch (e) {} }
+    const r = rec = { stream, chunks: [], mrChunks: [], t0: Date.now(), sr: a.sampleRate, lvl: 0 };
+    try {
+      r.src = a.createMediaStreamSource(stream); r.proc = a.createScriptProcessor(4096, 1, 1); r.mute = a.createGain(); r.mute.gain.value = 0;
+      r.proc.onaudioprocess = e => {
+        const d = e.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(d));
+        let m = 0; for (let i = 0; i < d.length; i += 8) m = Math.max(m, Math.abs(d[i])); r.lvl = Math.max(m, r.lvl * .85);
+      };
+      r.src.connect(r.proc); r.proc.connect(r.mute); r.mute.connect(a.destination);
+    } catch (e) {}
+    if (window.MediaRecorder) {
+      try { r.mr = new MediaRecorder(stream); r.mr.ondataavailable = e => { if (e.data && e.data.size) r.mrChunks.push(e.data); }; r.mr.start(250); } catch (e) { r.mr = null; }
+    }
     r.timer = setInterval(() => { const s = Math.floor((Date.now() - r.t0) / 1000); status(`מקליט… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, Math.min(1, r.lvl * 1.6)); if (s >= 600) stopRec(); }, 100);
     $('micBtn').textContent = '■ עצור הקלטה';
     status('מקליט… 0:00', 0);
@@ -812,19 +818,35 @@ $('micBtn').onclick = async () => {
     status('אין גישה למיקרופון. אשרו גישה למיקרופון בדפדפן ונסו שוב.');
   }
 };
-function stopRec() {
+async function stopRec() {
   const r = rec; if (!r) return; rec = null;
   clearInterval(r.timer);
-  try { r.proc.disconnect(); r.src.disconnect(); r.mute.disconnect(); } catch (e) {}
-  r.stream.getTracks().forEach(t => t.stop());
   $('micBtn').textContent = 'שירו עכשיו';
+  const secs = (Date.now() - r.t0) / 1000;
+  let mrDone = Promise.resolve();
+  if (r.mr && r.mr.state !== 'inactive') mrDone = new Promise(ok => { r.mr.onstop = ok; try { r.mr.stop(); } catch (e) { ok(); } });
+  await mrDone;
+  try { r.proc && r.proc.disconnect(); r.src && r.src.disconnect(); r.mute && r.mute.disconnect(); } catch (e) {}
+  r.stream.getTracks().forEach(t => t.stop());
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  if (secs < 0.8) return status('ההקלטה קצרה מדי.');
+  let x = null, sr = r.sr, buf = null;
   const n = r.chunks.reduce((s, c) => s + c.length, 0);
-  if (n < r.sr * 0.5) return status('ההקלטה קצרה מדי.');
-  const x = new Float32Array(n); let o = 0; for (const c of r.chunks) { x.set(c, o); o += c.length; }
-  const buf = ctx().createBuffer(1, n, r.sr); buf.getChannelData(0).set(x);
+  if (n > r.sr * Math.min(0.5, secs * 0.5)) {
+    x = new Float32Array(n); let o = 0; for (const c of r.chunks) { x.set(c, o); o += c.length; }
+    buf = ctx().createBuffer(1, n, sr); buf.getChannelData(0).set(x);
+  } else if (r.mrChunks.length) {
+    status('מעבד את ההקלטה…', 0);
+    try {
+      const ab = await new Blob(r.mrChunks, { type: r.mr.mimeType || 'audio/mp4' }).arrayBuffer();
+      buf = await new Promise((ok, no) => { const p = ctx().decodeAudioData(ab, ok, no); if (p && p.then) p.then(ok, no); });
+      x = mono(buf); sr = buf.sampleRate;
+    } catch (e) { return status('לא הצלחתי לעבד את ההקלטה. נסו שוב, או בחרו קובץ הקלטה.'); }
+  } else return status('לא נקלט קול מהמיקרופון. בדקו שהגישה למיקרופון מאושרת ונסו שוב.');
   S.buffer = buf; S.demo = null; $('sampleNote').style.display = 'none';
   $('ttl').value = 'הקלטה ' + new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
-  run(x, r.sr).then(() => { if (!S.notes.length) status('לא זוהו צלילים. נסו לשיר חזק וברור יותר, קרוב לטלפון.'); });
+  await run(x, sr);
+  if (!S.notes.length) status('לא זוהו צלילים. נסו לשיר חזק וברור יותר, קרוב לטלפון.');
 }
 $('fileIn').addEventListener('change', e => handleFile(e.target.files[0]));
 
