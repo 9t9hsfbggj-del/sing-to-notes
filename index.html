@@ -41,6 +41,8 @@ header p{margin:8px 0 0;opacity:.8;max-width:60ch}
 .met .mb button{min-height:40px;min-width:40px;padding:0;border-radius:10px;background:transparent;color:inherit;border:1.5px solid currentColor;font-size:20px}
 .met input[type=number],.met select{min-height:40px;width:74px;border-radius:10px;border:1.5px solid currentColor;background:transparent;color:inherit;text-align:center;font-size:17px}
 .met select{width:auto;padding:0 8px}
+.met .tap{min-height:44px;min-width:72px;border-radius:12px;background:transparent;color:inherit;border:1.5px solid currentColor;font-weight:700;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.met .tap.hit,#tapQ.hit{background:var(--rec);border-color:var(--rec);color:#fff}
 #beat{display:flex;gap:6px}
 #beat i{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;opacity:.5}
 #beat i.on{background:var(--rec);border-color:var(--rec);opacity:1}
@@ -56,10 +58,11 @@ header p{margin:8px 0 0;opacity:.8;max-width:60ch}
     <div class="met">
       <label class="tog"><input type="checkbox" id="click" checked> קליק (מטרונום)</label>
       <label class="mb">BPM <button type="button" id="mMinus">−</button><input id="metBpm" type="number" min="40" max="220" value="90" inputmode="numeric"><button type="button" id="mPlus">+</button></label>
+      <button type="button" id="tapM" class="tap">Tap</button>
       <label class="mb">משקל <select id="metTs"><option value="4">4/4</option><option value="3">3/4</option></select></label>
       <span id="beat" aria-live="polite"></span>
     </div>
-    <p class="hint" id="hint">לחצו "שירו עכשיו": תשמעו תיבה אחת של ספירה (קליקים), ואז התחילו לשיר בקצב. בסוף לחצו "עצור". עם אוזניות הקליק לא ייקלט בהקלטה. אפשר גם לבחור הקלטה קיימת. כדאי לשיר "לה-לה" או "דה-דה", ולהפריד בין צלילים חוזרים.</p>
+    <p class="hint" id="hint">אפשר לקבוע קצב בהקשה על Tap כמה פעמים בקצב הרצוי. לחצו "שירו עכשיו": תשמעו תיבה אחת של ספירה (קליקים), ואז התחילו לשיר בקצב. בסוף לחצו "עצור". עם אוזניות הקליק לא ייקלט בהקלטה. אפשר גם לבחור הקלטה קיימת. כדאי לשיר "לה-לה" או "דה-דה", ולהפריד בין צלילים חוזרים.</p>
   </div>
 </header>
 
@@ -111,7 +114,7 @@ canvas#pc{width:100%;height:180px;display:block;background:var(--panel);border-r
 <section class="ctl">
   <div class="wrap grid">
     <label class="span">שם השיר<input id="ttl" type="text" value="המנגינה שלי"></label>
-    <label>קצב (BPM)<span class="tempo"><button id="half" title="חצי">÷2</button><input id="bpm" type="number" min="30" max="240" value="100"><button id="dbl" title="כפול">×2</button></span></label>
+    <label>קצב (BPM)<span class="tempo"><button id="half" title="חצי">÷2</button><input id="bpm" type="number" min="30" max="240" value="100"><button id="dbl" title="כפול">×2</button><button id="tapQ" title="הקישו בקצב">Tap</button></span></label>
     <label>משקל<select id="ts"><option value="16">4/4</option><option value="12">3/4</option></select></label>
     <label>דיוק קצבי<select id="grid"><option value="auto">אוטומטי</option><option value="2">עד שמיניות</option><option value="1">עד שש-עשריות</option></select></label>
     <label>מפתח<select id="clef"><option value="treble" selected>סול</option><option value="bass">פה</option></select></label>
@@ -1029,6 +1032,28 @@ function startMetronome(a, bpm, beats) {
   }, 25);
   return { bpm, beats, bar1, stop() { alive = false; clearInterval(sched); try { out.disconnect(); } catch (e) {} dots.forEach(d => d.classList.remove('on')); } };
 }
+/* ---------- Tap tempo ---------- */
+function tapper(btn, apply) {
+  let taps = [];
+  const hit = e => {
+    e.preventDefault();
+    const t = performance.now();
+    if (taps.length && t - taps[taps.length - 1] > 2000) taps = [];
+    taps.push(t); if (taps.length > 8) taps.shift();
+    btn.classList.add('hit'); setTimeout(() => btn.classList.remove('hit'), 90);
+    if (taps.length >= 2) {
+      const iv = []; for (let i = 1; i < taps.length; i++) iv.push(taps[i] - taps[i - 1]);
+      const bpm = Math.round(60000 / Core.median(iv));
+      if (bpm >= 30 && bpm <= 240) { apply(bpm); btn.textContent = bpm + ' ✓'; }
+    } else btn.textContent = 'עוד…';
+    clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = 'Tap'; taps = []; }, 2500);
+  };
+  btn.addEventListener('pointerdown', hit);
+  btn.addEventListener('click', e => e.preventDefault());
+  btn.addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') hit(e); });
+}
+tapper($('tapM'), b => { $('metBpm').value = Math.max(40, Math.min(220, b)); });
+tapper($('tapQ'), b => { $('bpm').value = b; clearTimeout(S.t); S.t = setTimeout(render, 150); });
 $('mMinus').onclick = () => { $('metBpm').value = Math.max(40, (+$('metBpm').value || 90) - 2); };
 $('mPlus').onclick = () => { $('metBpm').value = Math.min(220, (+$('metBpm').value || 90) + 2); };
 $('fileIn').addEventListener('change', e => handleFile(e.target.files[0]));
