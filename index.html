@@ -34,6 +34,16 @@ header p{margin:8px 0 0;opacity:.8;max-width:60ch}
 .recb::before{content:"";width:14px;height:14px;border-radius:50%;background:#fff}
 .upb{background:transparent;color:inherit;border:1.5px solid currentColor}
 .hint{font-size:14px;opacity:.75;margin-top:12px}
+.met{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-top:14px;font-size:15px}
+.met .tog{display:flex;align-items:center;gap:8px;min-height:44px}
+.met .tog input{width:22px;height:22px;accent-color:var(--rec)}
+.met .mb{display:flex;align-items:center;gap:6px}
+.met .mb button{min-height:40px;min-width:40px;padding:0;border-radius:10px;background:transparent;color:inherit;border:1.5px solid currentColor;font-size:20px}
+.met input[type=number],.met select{min-height:40px;width:74px;border-radius:10px;border:1.5px solid currentColor;background:transparent;color:inherit;text-align:center;font-size:17px}
+.met select{width:auto;padding:0 8px}
+#beat{display:flex;gap:6px}
+#beat i{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;opacity:.5}
+#beat i.on{background:var(--rec);border-color:var(--rec);opacity:1}
 </style>
 <header>
   <div class="wrap">
@@ -43,7 +53,13 @@ header p{margin:8px 0 0;opacity:.8;max-width:60ch}
       <button class="btn recb" id="micBtn" type="button">שירו עכשיו</button>
       <label class="btn upb">בחר הקלטה<input id="fileIn" type="file" accept="audio/*,video/*,.m4a,.mp3,.wav,.ogg,.webm,.aac"></label>
     </div>
-    <p class="hint" id="hint">לחצו "שירו עכשיו", אשרו גישה למיקרופון, שירו ולחצו "עצור". אפשר גם לבחור הקלטה קיימת. כדאי לשיר "לה-לה" או "דה-דה", ולהפריד בין צלילים חוזרים.</p>
+    <div class="met">
+      <label class="tog"><input type="checkbox" id="click" checked> קליק (מטרונום)</label>
+      <label class="mb">BPM <button type="button" id="mMinus">−</button><input id="metBpm" type="number" min="40" max="220" value="90" inputmode="numeric"><button type="button" id="mPlus">+</button></label>
+      <label class="mb">משקל <select id="metTs"><option value="4">4/4</option><option value="3">3/4</option></select></label>
+      <span id="beat" aria-live="polite"></span>
+    </div>
+    <p class="hint" id="hint">לחצו "שירו עכשיו": תשמעו תיבה אחת של ספירה (קליקים), ואז התחילו לשיר בקצב. בסוף לחצו "עצור". עם אוזניות הקליק לא ייקלט בהקלטה. אפשר גם לבחור הקלטה קיימת. כדאי לשיר "לה-לה" או "דה-דה", ולהפריד בין צלילים חוזרים.</p>
   </div>
 </header>
 
@@ -98,7 +114,7 @@ canvas#pc{width:100%;height:180px;display:block;background:var(--panel);border-r
     <label>קצב (BPM)<span class="tempo"><button id="half" title="חצי">÷2</button><input id="bpm" type="number" min="30" max="240" value="100"><button id="dbl" title="כפול">×2</button></span></label>
     <label>משקל<select id="ts"><option value="16">4/4</option><option value="12">3/4</option></select></label>
     <label>דיוק קצבי<select id="grid"><option value="auto">אוטומטי</option><option value="2">עד שמיניות</option><option value="1">עד שש-עשריות</option></select></label>
-    <label>מפתח<select id="clef"><option value="auto">אוטומטי</option><option value="treble">סול</option><option value="bass">פה</option></select></label>
+    <label>מפתח<select id="clef"><option value="treble" selected>סול</option><option value="bass">פה</option></select></label>
     <label>טרנספוזיציה<select id="tr"></select></label>
     <label>סולם<select id="key"><option value="auto">אוטומטי</option></select></label>
   </div>
@@ -320,11 +336,29 @@ const Core = (() => {
     return { bpm: best.bpm, grid };
   }
 
-  function quantize(notes, bpm, gridUnits) {
+  // t0 קבוע = תחילת תיבה 1 (כשמקליטים עם קליק)
+  function refineT0(notes, bpm, guess) {
+    const u = 60 / bpm / 4; let best = guess, be = Infinity;
+    for (let d = -0.12; d <= 0.12001; d += 0.005) {
+      const t0 = guess + d; let e = 0, n = 0;
+      for (const x of notes) { if (x.end < t0 - 0.1) continue; const q = (x.start - t0) / u; e += (q - Math.round(q)) ** 2; n++; }
+      const sc = (n ? e / n : 0) + 0.4 * (d / 0.12) ** 2;
+      if (sc < be) { be = sc; best = t0; }
+    }
+    return best;
+  }
+  function gridFor(notes, bpm, t0) {
+    const on = notes.filter(n => n.end >= t0 - 0.1).map(n => n.start); if (on.length < 3) return 2;
+    const err = g => { const u = 60 / bpm / 4 * g; let e = 0; for (const t of on) { const q = (t - t0) / u; e += (q - Math.round(q)) ** 2; } return e / on.length; };
+    let odd = 0; for (const t of on) if (Math.round((t - t0) / (60 / bpm / 4)) % 2) odd++;
+    return err(2) * 4 - err(1) > 0.08 && odd / on.length > 0.1 ? 1 : 2;
+  }
+  function quantize(notes, bpm, gridUnits, fixedT0) {
+    if (fixedT0 != null) notes = notes.filter(n => n.end >= fixedT0 - 0.1);
     if (!notes.length) return [];
-    const u = 60 / bpm / 4, t0 = notes[0].start, out = [];
+    const u = 60 / bpm / 4, t0 = fixedT0 != null ? fixedT0 : notes[0].start, out = [];
     for (const n of notes) {
-      let s = Math.round((n.start - t0) / u / gridUnits) * gridUnits;
+      let s = Math.max(0, Math.round((n.start - t0) / u / gridUnits) * gridUnits);
       let e = Math.round((n.end - t0) / u / gridUnits + 0.3) * gridUnits;
       const prev = out[out.length - 1];
       if (prev) {
@@ -418,7 +452,7 @@ const Core = (() => {
         }
       }
     }
-    const cl = clef === 'bass' ? ' clef=bass' : '';
+    const cl = clef === 'bass' ? ' clef=bass' : opt.oct8 ? ' clef=treble-8' : '';
     const head = `X:1\nT:${(title || '').replace(/[\n\r%]/g, ' ')}\nM:${bar === 12 ? '3/4' : '4/4'}\nL:1/16\nQ:1/4=${bpm}\nK:${key.abc}${cl}\n`;
     return head + out.trim() + '\n';
   }
@@ -456,7 +490,7 @@ const Core = (() => {
     ms.forEach((m, i) => {
       x += `<measure number="${i + 1}">\n`;
       if (i === 0) {
-        x += `<attributes><divisions>4</divisions><key><fifths>${key.fifths}</fifths><mode>${key.minor ? 'minor' : 'major'}</mode></key><time><beats>${bar / 4}</beats><beat-type>4</beat-type></time><clef>${clef === 'bass' ? '<sign>F</sign><line>4</line>' : '<sign>G</sign><line>2</line>'}</clef></attributes>\n`;
+        x += `<attributes><divisions>4</divisions><key><fifths>${key.fifths}</fifths><mode>${key.minor ? 'minor' : 'major'}</mode></key><time><beats>${bar / 4}</beats><beat-type>4</beat-type></time><clef>${clef === 'bass' ? '<sign>F</sign><line>4</line>' : '<sign>G</sign><line>2</line>' + (opt.oct8 ? '<clef-octave-change>-1</clef-octave-change>' : '')}</clef></attributes>\n`;
         x += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${bpm}</per-minute></metronome></direction-type><sound tempo="${bpm}"/></direction>\n`;
       }
       for (const n of m) {
@@ -518,7 +552,7 @@ const Core = (() => {
     return new Blob([...parts, ...cen, end], { type: 'application/zip' });
   }
 
-  return { track, segment, estimateTempo, estimateRhythm, quantize, detectKey, toABC, toMusicXML, toMIDI, zip, median, NAMES_HE, MAJ, MIN, events, spell, keyAcc };
+  return { track, segment, estimateTempo, estimateRhythm, refineT0, gridFor, quantize, detectKey, toABC, toMusicXML, toMIDI, zip, median, NAMES_HE, MAJ, MIN, events, spell, keyAcc };
 })();
 
 </script>
@@ -528,7 +562,7 @@ const Sheet = (() => {
   const LET = 'CDEFGAB';
   function prep(q, opt) {
     const ka = Core.keyAcc(opt.key.fifths), ms = Core.events(q, opt.bar);
-    const bottom = opt.clef === 'bass' ? 18 : 30;
+    const bottom = opt.clef === 'bass' ? 18 : opt.oct8 ? 23 : 30;
     for (const m of ms) {
       const state = {};
       for (const e of m) {
@@ -644,7 +678,8 @@ const Sheet = (() => {
       let x = X0 + s * 1.2;
       clefPath(g, x + s, opt.clef === 'bass' ? y0 + s : y0 + 3 * s, s, opt.clef === 'bass');
       x += s * 4.2;
-      const n = Math.abs(opt.key.fifths), off = opt.clef === 'bass' ? -14 : 0;
+      if (opt.oct8 && opt.clef !== 'bass') { g.font = `700 ${1.3 * s}px Georgia, serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('8', x - s * 3.2, yB + 3.1 * s); }
+      const n = Math.abs(opt.key.fifths), off = opt.clef === 'bass' ? -14 : opt.oct8 ? -7 : 0;
       for (let i = 0; i < n; i++) { acc(g, opt.key.fifths > 0 ? 1 : -1, x + s * .5, Y(ksSteps[i] + off), s); x += s; }
       if (li === 0) {
         g.font = `900 ${2.5 * s}px Georgia, "Times New Roman", serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -796,14 +831,17 @@ $('micBtn').onclick = async () => {
   if (!navigator.mediaDevices?.getUserMedia) return status('הדפדפן לא מאפשר הקלטה כאן. פתחו את האתר בכתובת https בספארי או בכרום.');
   try { if (navigator.audioSession) navigator.audioSession.type = 'play-and-record'; } catch (e) {}
   const a = ctx(); const resumeP = a.resume().catch(() => {}); // חייב לקרות מיד בלחיצה
+  const useClick = $('click').checked;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: useClick, noiseSuppression: false, autoGainControl: false } });
     await resumeP; if (a.state !== 'running') { try { await a.resume(); } catch (e) {} }
-    const r = rec = { stream, chunks: [], mrChunks: [], t0: Date.now(), sr: a.sampleRate, lvl: 0 };
+    const r = rec = { stream, chunks: [], mrChunks: [], t0: Date.now(), sr: a.sampleRate, lvl: 0, ctxStart: null };
     try {
       r.src = a.createMediaStreamSource(stream); r.proc = a.createScriptProcessor(4096, 1, 1); r.mute = a.createGain(); r.mute.gain.value = 0;
       r.proc.onaudioprocess = e => {
-        const d = e.inputBuffer.getChannelData(0); r.chunks.push(new Float32Array(d));
+        const d = e.inputBuffer.getChannelData(0);
+        if (r.ctxStart == null) r.ctxStart = a.currentTime - d.length / a.sampleRate;
+        r.chunks.push(new Float32Array(d));
         let m = 0; for (let i = 0; i < d.length; i += 8) m = Math.max(m, Math.abs(d[i])); r.lvl = Math.max(m, r.lvl * .85);
       };
       r.src.connect(r.proc); r.proc.connect(r.mute); r.mute.connect(a.destination);
@@ -811,7 +849,9 @@ $('micBtn').onclick = async () => {
     if (window.MediaRecorder) {
       try { r.mr = new MediaRecorder(stream); r.mr.ondataavailable = e => { if (e.data && e.data.size) r.mrChunks.push(e.data); }; r.mr.start(250); } catch (e) { r.mr = null; }
     }
-    r.timer = setInterval(() => { const s = Math.floor((Date.now() - r.t0) / 1000); status(`מקליט… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, Math.min(1, r.lvl * 1.6)); if (s >= 600) stopRec(); }, 100);
+    r.ctxAtStart = a.currentTime;
+    if (useClick) r.met = startMetronome(a, +$('metBpm').value || 90, +$('metTs').value || 4);
+    r.timer = setInterval(() => { const s = Math.floor((Date.now() - r.t0) / 1000); if (r.met && a.currentTime < r.met.bar1) return; status(`מקליט… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`, Math.min(1, r.lvl * 1.6)); if (s >= 600) stopRec(); }, 100);
     $('micBtn').textContent = '■ עצור הקלטה';
     status('מקליט… 0:00', 0);
   } catch (e) {
@@ -821,6 +861,7 @@ $('micBtn').onclick = async () => {
 async function stopRec() {
   const r = rec; if (!r) return; rec = null;
   clearInterval(r.timer);
+  if (r.met) r.met.stop();
   $('micBtn').textContent = 'שירו עכשיו';
   const secs = (Date.now() - r.t0) / 1000;
   let mrDone = Promise.resolve();
@@ -845,19 +886,58 @@ async function stopRec() {
   } else return status('לא נקלט קול מהמיקרופון. בדקו שהגישה למיקרופון מאושרת ונסו שוב.');
   S.buffer = buf; S.demo = null; $('sampleNote').style.display = 'none';
   $('ttl').value = 'הקלטה ' + new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
-  await run(x, sr);
+  let met = null;
+  if (r.met) {
+    const base = r.ctxStart != null ? r.ctxStart : r.ctxAtStart;
+    met = { bpm: r.met.bpm, t0: r.met.bar1 - base };
+    $('ts').value = String(r.met.beats * 4);
+  }
+  await run(x, sr, met);
   if (!S.notes.length) status('לא זוהו צלילים. נסו לשיר חזק וברור יותר, קרוב לטלפון.');
 }
+
+/* ---------- מטרונום ---------- */
+function startMetronome(a, bpm, beats) {
+  bpm = Math.max(40, Math.min(220, bpm));
+  const beat = 60 / bpm, first = a.currentTime + 0.35, bar1 = first + beats * beat;
+  const out = a.createGain(); out.gain.value = 0.6; out.connect(a.destination);
+  let next = 0, alive = true;
+  const click = (t, accent) => {
+    const o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = accent ? 2000 : 1400;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(accent ? 1 : .6, t + .002); g.gain.exponentialRampToValueAtTime(.001, t + .035);
+    o.connect(g); g.connect(out); o.start(t); o.stop(t + .05);
+  };
+  $('beat').innerHTML = '<i></i>'.repeat(beats);
+  const dots = [...$('beat').children];
+  const sched = setInterval(() => {
+    while (alive && first + next * beat < a.currentTime + 0.15) {
+      const t = first + next * beat, k = next % beats;
+      click(t, k === 0);
+      const n = next;
+      setTimeout(() => { if (!alive) return; dots.forEach((d, i) => d.classList.toggle('on', i === n % beats)); if (n < beats) status(`ספירה: ${n + 1}…`, null); }, Math.max(0, (t - a.currentTime) * 1000));
+      next++;
+    }
+  }, 25);
+  return { bpm, beats, bar1, stop() { alive = false; clearInterval(sched); try { out.disconnect(); } catch (e) {} dots.forEach(d => d.classList.remove('on')); } };
+}
+$('mMinus').onclick = () => { $('metBpm').value = Math.max(40, (+$('metBpm').value || 90) - 2); };
+$('mPlus').onclick = () => { $('metBpm').value = Math.min(220, (+$('metBpm').value || 90) + 2); };
 $('fileIn').addEventListener('change', e => handleFile(e.target.files[0]));
 
-async function run(x, sr) {
+async function run(x, sr, met) {
   status('מנתח את השירה…', 0);
   const r = await analyze(x, sr);
   S.frames = r.frames; S.hopSec = r.hopSec; S.notes = r.notes;
-  const mids = r.notes.map(n => n.midi);
-  S.autoClef = mids.length && Core.median(mids) < 57 ? 'bass' : 'treble';
-  const R = Core.estimateRhythm(r.notes);
-  $('bpm').value = R.bpm; S.autoGrid = R.grid;
+  if (met) {
+    const t0 = Core.refineT0(r.notes, met.bpm, met.t0);
+    S.recGrid = { bpm: met.bpm, t0 };
+    $('bpm').value = met.bpm; S.autoGrid = Core.gridFor(r.notes, met.bpm, t0);
+  } else {
+    S.recGrid = null;
+    const R = Core.estimateRhythm(r.notes);
+    $('bpm').value = R.bpm; S.autoGrid = R.grid;
+  }
   status(r.notes.length ? `זוהו ${r.notes.length} צלילים` : 'לא זוהו צלילים');
   render();
 }
@@ -868,17 +948,17 @@ function build() {
   const tr = +$('tr').value;
   const gv = $('grid').value, grid = gv === 'auto' ? (S.autoGrid || 2) : +gv;
   S.grid = grid;
-  const q = Core.quantize(S.notes, bpm, grid).map(n => ({ ...n, midi: n.midi + tr }));
+  const t0 = S.recGrid ? S.recGrid.t0 : null;
+  const q = Core.quantize(S.notes, bpm, grid, t0).map(n => ({ ...n, midi: n.midi + tr }));
   let key = Core.detectKey(q);
   const kv = $('key').value;
   if (kv !== 'auto') {
     const [mi, f] = kv.split(':').map(Number), minor = !!mi;
     key = { fifths: f, minor, abc: (minor ? Core.MIN : Core.MAJ)[f], he: $('key').selectedOptions[0].textContent };
   }
-  const cl = $('clef').value;
-  let clef = cl === 'auto' ? S.autoClef : cl;
-  if (cl === 'auto' && tr) { const m = q.map(n => n.midi); clef = m.length && Core.median(m) < 57 ? 'bass' : 'treble'; }
-  const opt = { bpm, bar: +$('ts').value, title: $('ttl').value.trim(), clef, key };
+  const clef = $('clef').value === 'bass' ? 'bass' : 'treble';
+  const mids = q.map(n => n.midi), oct8 = clef === 'treble' && mids.length > 0 && Core.median(mids) < 57;
+  const opt = { bpm, bar: +$('ts').value, title: $('ttl').value.trim(), clef, oct8, key };
   return { q, opt };
 }
 
