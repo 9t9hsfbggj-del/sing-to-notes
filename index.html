@@ -258,11 +258,11 @@ const Core = (() => {
   function segment(frames, hopSec) {
     const off = tuningOffset(frames), notes = [];
     let cur = null, cand = [], silence = 0;
-    const open = (i, ps, f, attack) => ({ start: i, last: i, ps, peak: f.rms, trough: f.rms, rs: f.rms, rn: 1, attack });
+    const open = (i, ps, f, attack, dip = 0) => ({ start: i, last: i, ps, peak: f.rms, trough: f.rms, rs: f.rms, rn: 1, attack, dip, rr: [f.rms] });
     const close = endIdx => {
       if (!cur) return;
       const st = frames[cur.start].t - hopSec / 2, en = frames[endIdx].t + hopSec / 2;
-      if (en - st >= 0.07) notes.push({ start: st, end: en, midi: Math.round(median(cur.ps)), pf: median(cur.ps), rms: cur.rs / cur.rn, peak: cur.peak, attack: cur.attack });
+      if (en - st >= 0.07) notes.push({ start: st, end: en, midi: Math.round(median(cur.ps)), pf: median(cur.ps), rms: cur.rs / cur.rn, peak: cur.peak, attack: cur.attack, dip: cur.dip });
       cur = null; cand = [];
     };
     for (let i = 0; i < frames.length; i++) {
@@ -276,15 +276,16 @@ const Core = (() => {
         if (cur.ps.length > 6 && cur.trough < cur.peak * 0.45 && f.rms > cur.trough * 2.2) {
           close(i - 1); cur = open(i, [p], f, 'rearticulate'); continue;
         }
-        cur.ps.push(p); cur.last = i; cand = []; cur.rs += f.rms; cur.rn++;
+        cur.ps.push(p); cur.last = i; cand = []; cur.rs += f.rms; cur.rn++; cur.rr.push(f.rms); if (cur.rr.length > 6) cur.rr.shift();
         cur.peak = Math.max(cur.peak, f.rms);
         cur.trough = f.rms < cur.trough || f.rms > cur.peak * 0.9 ? f.rms : cur.trough;
       } else {
         cand.push({ i, p, r: f.rms });
         const cp = cand.map(c => c.p), cm = median(cp);
         if (cand.length >= 4 && cp.every(v => Math.abs(v - cm) < 0.7)) {
-          const s = cand[0].i; close(s - 1 >= cur.start ? s - 1 : cur.last);
-          cur = open(s, cp, f, 'pitch'); cur.last = i; cand = [];
+          const s = cand[0].i, pk = cur.peak, dip = Math.min(...cur.rr.slice(-4), ...cand.map(c => c.r)) / (pk || 1);
+          close(s - 1 >= cur.start ? s - 1 : cur.last);
+          cur = open(s, cp, f, 'pitch', dip); cur.last = i; cand = [];
         } else if (cand.length > 8) cand.shift();
       }
     }
@@ -312,7 +313,7 @@ const Core = (() => {
       const n = out[i], nx = out[i + 1];
       const ioi = nx.start - n.start, snd = n.end - n.start, gap = nx.start - n.end;
       if (snd / ioi < 0.5 && ioi <= beat * 1.6 && gap > 0.08) n.stacc = true;
-      else if (nx.attack === 'pitch' && gap < 0.06) n.slurNext = true;
+      else if (nx.attack === 'pitch' && gap < 0.015 && nx.dip > 0.55) n.slurNext = true;
       else if (gap > Math.max(0.22, beat * 0.25) && gap < beat * 0.75) n.breath = true;
     }
     return out;
@@ -644,19 +645,24 @@ const Sheet = (() => {
     }
     return { ms, bottom };
   }
-  function layout(q, opt, W, s) {
+  // פריסה כמו בדף תווים: מספר קבוע של תיבות בשורה, וגודל החמשה מותאם לרוחב
+  function layout(q, opt, W, sMax, bpl) {
     const { ms, bottom } = prep(q, opt), fifths = Math.abs(opt.key.fifths);
-    const head0 = s * (1.2 + 4.2 + fifths * 1.0 + 3.2), headN = s * (1.2 + 4.2 + fifths * 1.0 + 0.6);
-    const ew = e => s * (2.0 + 1.2 * Math.sqrt(e.d)) + (e.acc != null ? 1.4 * s : 0) + (e.dot ? .7 * s : 0);
-    const mw = ms.map(m => m.reduce((a, e) => a + ew(e), s * 1.2));
-    const lines = []; let cur = [], used = head0, L = 0;
-    ms.forEach((m, i) => {
-      if (cur.length && used + mw[i] > W) { lines.push({ ms: cur, head: L ? headN : head0, used }); L++; cur = []; used = headN; }
-      cur.push(i); used += mw[i];
-    });
-    if (cur.length) lines.push({ ms: cur, head: L ? headN : head0, used, last: true });
+    const h0 = 1.2 + 4.2 + fifths + 3.2, hN = 1.2 + 4.2 + fifths + 0.6;
+    const ewU = e => 1.7 + 1.05 * Math.sqrt(e.d) + (e.acc != null ? 1.4 : 0) + (e.dot ? .7 : 0);
+    const mwU = ms.map(m => m.reduce((a, e) => a + ewU(e), 1.2));
+    const group = n => { const L = []; for (let i = 0; i < ms.length; i += n) L.push([...Array(Math.min(n, ms.length - i)).keys()].map(k => i + k)); return L; };
+    let groups = group(bpl), need = Math.max(...groups.map((g, li) => (li ? hN : h0) + g.reduce((a, i) => a + mwU[i], 0)));
+    let s = Math.min(sMax, W / need);
+    if (s < 4.2) { // לא נכנס: שוברים שורות לפי רוחב
+      s = 4.2; groups = []; let cur = [], used = h0 * s;
+      ms.forEach((m, i) => { if (cur.length && used + mwU[i] * s > W) { groups.push(cur); cur = []; used = hN * s; } cur.push(i); used += mwU[i] * s; });
+      if (cur.length) groups.push(cur);
+    }
+    const lines = groups.map((g, li) => ({ ms: g, head: (li ? hN : h0) * s, last: li === groups.length - 1, short: g.length < bpl }));
+    const ew = e => ewU(e) * s, mw = mwU.map(v => v * s);
     const titleH = opt.title ? s * 6 : s * 3.5, sysH = s * 13;
-    return { ms, bottom, lines, ew, mw, titleH, sysH, height: titleH + lines.length * sysH + s * 2 };
+    return { ms, bottom, lines, ew, mw, s, titleH, sysH, height: titleH + lines.length * sysH + s * 2 };
   }
   function clefPath(g, x, yRef, s, bass) {
     const P = (dx, dy) => [x + dx * s, yRef + dy * s];
@@ -715,9 +721,9 @@ const Sheet = (() => {
     }
   }
   // מצייר על canvas; מחזיר את גבולות השורות (לחלוקה לעמודים)
-  function draw(canvas, q, opt, cssW, s, dpr) {
-    const W = cssW - 2 * s * 1.5, X0 = s * 1.5;
-    const Lo = layout(q, opt, W, s);
+  function draw(canvas, q, opt, cssW, sMax, dpr, bpl) {
+    const X0 = 12, W = cssW - 2 * X0;
+    const Lo = layout(q, opt, W, sMax, bpl || 4), s = Lo.s;
     canvas.width = Math.ceil(cssW * dpr); canvas.height = Math.ceil(Lo.height * dpr);
     canvas.style.width = cssW + 'px'; canvas.style.height = Lo.height + 'px';
     const g = canvas.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -737,12 +743,13 @@ const Sheet = (() => {
       const Y = st => yB - (st - bottom) * s / 2;
       sysBounds.push([top, top + Lo.sysH]);
       const fill = ln.ms.reduce((a, i) => a + Lo.mw[i], 0), avail = W - ln.head;
-      const k = ln.last && fill < avail * .7 ? 1 : avail / fill;
+      const k = ln.last && ln.short && fill < avail * .75 ? 1 : avail / fill;
       const xEnd = ln.last && k === 1 ? X0 + ln.head + fill : X0 + W;
       lineEnds[li] = { x0: X0 + ln.head, x1: xEnd };
       g.lineWidth = Math.max(1, .1 * s);
       for (let i = 0; i < 5; i++) { g.beginPath(); g.moveTo(X0, y0 + i * s); g.lineTo(xEnd, y0 + i * s); g.stroke(); }
       g.beginPath(); g.moveTo(X0, y0); g.lineTo(X0, yB); g.stroke();
+      if (li > 0) { const pick = (opt.startPos || 0) % opt.bar ? 0 : 1; g.font = `italic ${1.3 * s}px Georgia, serif`; g.textAlign = 'left'; g.textBaseline = 'alphabetic'; g.fillText(String(ln.ms[0] + pick), X0, y0 - 1.2 * s); }
       let x = X0 + s * 1.2;
       clefPath(g, x + s, opt.clef === 'bass' ? y0 + s : y0 + 3 * s, s, opt.clef === 'bass');
       x += s * 4.2;
@@ -1098,8 +1105,8 @@ function drawSheet() {
   if (!S.q.length) { host.innerHTML = '<div class="empty">התווים יופיעו כאן</div>'; return; }
   let c = host.querySelector('canvas');
   if (!c) { host.innerHTML = ''; c = document.createElement('canvas'); host.appendChild(c); }
-  const w = host.clientWidth - 10, s = Math.max(7, Math.min(11, w / 62));
-  try { Sheet.draw(c, S.q, S.opt, w, s, window.devicePixelRatio || 1); }
+  const w = host.clientWidth - 10;
+  try { Sheet.draw(c, S.q, S.opt, w, 10, window.devicePixelRatio || 1, w < 560 ? 2 : 4); }
   catch (e) { host.innerHTML = '<div class="empty">שגיאה בציור התווים: ' + String(e && e.message).replace(/[<>&]/g, '') + '</div>'; }
 }
 let lastW = 0;
@@ -1238,7 +1245,7 @@ $('pdf').onclick = async () => {
   toast('מכין PDF…');
   try {
     const c = document.createElement('canvas'), cssW = 1000, s = 11, dpr = 2;
-    const r = Sheet.draw(c, S.q, S.opt, cssW, s, dpr);
+    const r = Sheet.draw(c, S.q, S.opt, cssW, 10, dpr, 4);
     const PW = 595.28, PH = 841.89, M = 36, dw = PW - 2 * M, sc = dw / cssW, maxH = (PH - 2 * M) / sc;
     const pages = []; let start = 0, end = r.titleH;
     const cut = (a, b) => {
