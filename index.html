@@ -125,13 +125,19 @@ canvas#pc{width:100%;height:180px;display:block;background:var(--panel);border-r
 
 <style>
 .sheetS{padding:10px 0 4px}
+.shead{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.shead h2{margin:0}
+#improve{background:var(--blue);color:#fff;border-color:var(--blue);font-weight:700}
+#improve[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#impInfo{margin:0 0 8px}
 #sheet{background:#fff;color:#000;border-radius:14px;border:1px solid var(--line);padding:8px 4px;min-height:160px;direction:ltr}
 #sheet svg{display:block}
 .empty{color:#666;padding:40px 16px;text-align:center;direction:rtl}
 </style>
 <section class="sheetS">
   <div class="wrap">
-    <h2>דף התווים</h2>
+    <div class="shead"><h2>דף התווים</h2><button id="improve" type="button" aria-pressed="false">שפר תווים</button></div>
+    <div id="impInfo" class="cap"></div>
     <div id="sheet"><div class="empty">התווים יופיעו כאן</div></div>
   </div>
 </section>
@@ -297,7 +303,7 @@ const Core = (() => {
   }
 
   // ניסוח מוזיקלי: סטקטו, לגאטו (קשתות), נשימות, הדגשות ודינמיקה
-  function annotate(notes, bpm) {
+  function annotate(notes, bpm, strict) {
     const beat = 60 / bpm, out = notes.map(n => ({ ...n }));
     if (!out.length) return out;
     const phr = []; let cur = [];
@@ -310,14 +316,14 @@ const Core = (() => {
       const d = r > 1.5 ? 'f' : r < 0.6 ? 'p' : 'mf';
       if (d !== lastDyn) { ph[0].dyn = d; lastDyn = d; }
       const pk = median(ph.map(n => n.peak || 0));
-      if (ph.length >= 3) for (const n of ph) if (n.peak > pk * 1.6) n.accent = true;
+      if (ph.length >= 3) for (const n of ph) if (n.peak > pk * (strict ? 2.0 : 1.6)) n.accent = true;
     }
     for (let i = 0; i < out.length - 1; i++) {
       const n = out[i], nx = out[i + 1];
       const ioi = nx.start - n.start, snd = n.end - n.start, gap = nx.start - n.end;
       if (snd / ioi < 0.5 && ioi <= beat * 1.6 && gap > 0.08) n.stacc = true;
       else if (nx.attack === 'pitch' && gap < 0.015 && nx.dip > 0.55) n.slurNext = true;
-      else if (gap > Math.max(0.22, beat * 0.25) && gap < beat * 0.75) n.breath = true;
+      else if (gap > Math.max(strict ? 0.28 : 0.22, beat * (strict ? 0.35 : 0.25)) && gap < beat * 0.75) n.breath = true;
     }
     return out;
   }
@@ -409,6 +415,89 @@ const Core = (() => {
     return out;
   }
 
+  /* ---------- שיפור תווים ---------- */
+  // ניקוי: גלישות קול, קפיצות אוקטבה שגויות, צלילים זעירים
+  function clean(notes, bpm) {
+    const six = 60 / bpm / 4, st = { glides: 0, octave: 0, merged: 0 };
+    const a = notes.map(n => ({ ...n }));
+    for (let i = 1; i < a.length - 1; i++) {
+      const p = a[i - 1].midi, r = a[i + 1].midi;
+      if (Math.abs(p - r) > 4) continue;
+      for (const sh of [12, -12]) if (Math.abs(a[i].midi - p) >= 8 && Math.abs(a[i].midi + sh - p) <= 4) { a[i].midi += sh; st.octave++; break; }
+    }
+    const minDur = Math.max(0.08, six * 0.6), out = [];
+    for (let i = 0; i < a.length; i++) {
+      const n = a[i], dur = n.end - n.start, prev = out[out.length - 1], next = a[i + 1];
+      if (dur < minDur) {
+        if (next && next.start - n.end < 0.05 && Math.abs(next.midi - n.midi) <= 3) { next.start = n.start; next.attack = n.attack; st.glides++; continue; }
+        if (prev && n.start - prev.end < 0.05 && Math.abs(prev.midi - n.midi) <= 3) { prev.end = n.end; st.glides++; continue; }
+        if (dur < 0.06) { st.glides++; continue; }
+      }
+      if (prev && prev.midi === n.midi && n.attack === 'rearticulate' && dur < six * 1.2 && n.start - prev.end < 0.03) { prev.end = n.end; st.merged++; continue; }
+      out.push(n);
+    }
+    return { notes: out, stats: st };
+  }
+
+  // כימות חכם: מאזן בין דיוק לבין פשטות מקצבית (תכנון דינמי)
+  function quantizeSmart(notes, bpm, fixedT0, bar) {
+    if (fixedT0 != null) notes = notes.filter(n => n.start >= fixedT0 - 2 * 60 / bpm - 0.05 && n.end >= fixedT0 - 60 / bpm);
+    if (!notes.length) return { q: [], moved: 0 };
+    const u = 60 / bpm / 4, t0 = fixedT0 != null ? fixedT0 : notes[0].start;
+    const met = g => { const b = ((g % bar) + bar) % bar; return b === 0 ? -0.1 : b % 4 === 0 ? 0 : b % 2 === 0 ? 0.35 : 1.0; };
+    const ioiPen = d => d === 1 ? 0.45 : d === 3 ? 0.3 : d % 2 ? 0.6 : d === 2 || d === 4 || d === 8 ? 0 : 0.1;
+    const xs = notes.map(n => (n.start - t0) / u);
+    const C = xs.map(x => { const r = Math.round(x), c = []; for (let g = r - 2; g <= r + 2; g++) c.push({ g, c: 1.2 * (x - g) ** 2 + met(g) }); return c; });
+    const D = [C[0].map(c => ({ cost: c.c, from: -1 }))];
+    for (let i = 1; i < C.length; i++) {
+      D.push(C[i].map(c => {
+        let best = { cost: Infinity, from: -1 };
+        C[i - 1].forEach((pc, j) => {
+          const d = c.g - pc.g; if (d < 1) return;
+          const real = xs[i] - xs[i - 1], v = D[i - 1][j].cost + c.c + (real > 1.6 ? ioiPen(d) : 0);
+          if (v < best.cost) best = { cost: v, from: j };
+        });
+        return best;
+      }));
+    }
+    let j = D[D.length - 1].reduce((b, v, k, arr) => v.cost < arr[b].cost ? k : b, 0);
+    const gs = new Array(C.length);
+    for (let i = C.length - 1; i >= 0; i--) { gs[i] = C[i][j].g; j = D[i][j].from; if (j < 0 && i > 0) j = 0; }
+    let moved = 0; xs.forEach((x, i) => { if (gs[i] !== Math.round(x)) moved++; });
+    const out = [];
+    notes.forEach((n, i) => {
+      const s = gs[i], nx = gs[i + 1], xe = (n.end - t0) / u;
+      let e;
+      if (nx == null) e = Math.max(s + 1, Math.round(xe / 4 + 0.3) * 4);
+      else {
+        const slot = nx - s, gap = nx - xe;
+        if (n.stacc && slot <= 6) e = nx;
+        else if (gap > Math.max(2, 0.4 * slot)) { e = Math.round(xe / 2) * 2; if (Math.abs(xe - Math.round(xe / 4) * 4) < 1) e = Math.round(xe / 4) * 4; e = Math.min(nx, Math.max(s + 1, e)); }
+        else e = nx;
+      }
+      out.push({ s, e, midi: n.midi, acc: !!n.accent, st: !!n.stacc, sl: !!n.slurNext, br: !!n.breath, dyn: n.dyn || null });
+    });
+    out[out.length - 1].sl = false; out[out.length - 1].br = false;
+    for (let i = 0; i < out.length - 1; i++) {
+      if (out[i + 1].s > out[i].e) { out[i].br = false; out[i].sl = false; }
+      if (out[i].sl && out[i + 1].midi === out[i].midi) out[i].sl = false;
+    }
+    return { q: out, moved };
+  }
+
+  // בחירת קצב קריא: פחות שש-עשריות ופחות תווים שלמים
+  function readableBpm(notes, bpm, bar) {
+    let best = bpm, bs = Infinity;
+    for (const b of [bpm, bpm / 2, bpm * 2]) {
+      if (b < 40 || b > 200) continue;
+      const { q } = quantizeSmart(notes, b, null, bar); if (!q.length) continue;
+      const v = q.map(n => n.e - n.s), f = k => v.filter(k).length / v.length;
+      const sc = 2 * f(d => d === 1) + 0.6 * f(d => d === 3) + 1.2 * f(d => d >= 16) + 0.4 * f(d => d >= 8) + (b === bpm ? 0 : 0.25);
+      if (sc < bs) { bs = sc; best = b; }
+    }
+    return Math.round(best);
+  }
+
   // בחירת מיקום הפעמה החזקה (אנקרוזה) כשאין מטרונום
   function bestPhase(q, bar, grid) {
     if (q.length < 3) return 0;
@@ -454,11 +543,11 @@ const Core = (() => {
     return acc;
   }
 
-  function spell(midi, fifths, ka) {
+  function spell(midi, fifths, ka, dir) {
     const pc = ((midi % 12) + 12) % 12;
     for (let i = 0; i < 7; i++) if ((LPC[i] + ka[LET[i]] + 12) % 12 === pc) return { L: LET[i], a: ka[LET[i]] };
     for (let i = 0; i < 7; i++) if (LPC[i] === pc) return { L: LET[i], a: 0 };
-    if (fifths >= 0) { const i = LPC.indexOf((pc + 11) % 12); return { L: LET[i], a: 1 }; }
+    if (dir > 0 || (!dir && fifths >= 0)) { const i = LPC.indexOf((pc + 11) % 12); return { L: LET[i], a: 1 }; }
     const i = LPC.indexOf((pc + 1) % 12); return { L: LET[i], a: -1 };
   }
 
@@ -468,7 +557,7 @@ const Core = (() => {
 
   function toABC(q, opt) {
     const { bpm, bar, title, clef, key } = opt, startPos = opt.startPos || 0;
-    const ka = keyAcc(key.fifths), ms = events(q, bar, startPos);
+    const ka = keyAcc(key.fifths), ms = events(q, bar, startPos, opt.pretty);
     let out = '';
     ms.forEach((m, mi) => {
       const state = {}; let lastBeat = null;
@@ -481,7 +570,7 @@ const Core = (() => {
         if (e.first && q[e.ni].sl && !(q[e.ni - 1] && q[e.ni - 1].sl)) out += '(';
         if (e.st) out += '.';
         if (e.ac) out += '!>!';
-        const sp = spell(e.midi, key.fifths, ka), oct = Math.floor((e.midi - sp.a) / 12), kn = sp.L + oct;
+        const sp = spell(e.midi, key.fifths, ka, opt.pretty ? e.dir : 0), oct = Math.floor((e.midi - sp.a) / 12), kn = sp.L + oct;
         const cur = kn in state ? state[kn] : ka[sp.L];
         if (cur !== sp.a) { out += sp.a === 1 ? '^' : sp.a === -1 ? '_' : '='; state[kn] = sp.a; }
         out += (oct >= 6 ? sp.L.toLowerCase() + "'".repeat(oct - 6) : sp.L + ','.repeat(5 - oct)) + len(e.d);
@@ -498,7 +587,7 @@ const Core = (() => {
   }
 
   /* ---------- ייצוא: MusicXML, MIDI, ZIP ---------- */
-  function events(q, bar, startPos = 0) {
+  function events(q, bar, startPos = 0, pretty = false) {
     const endAbs = q.length ? q[q.length - 1].e : startPos + bar;
     const total = Math.max(Math.ceil(endAbs / bar) * bar, startPos + 1);
     const ev = []; let pos = startPos;
@@ -510,7 +599,11 @@ const Core = (() => {
     for (const n of ev) {
       let remain = n.e - n.s; const pieces = [];
       while (remain > 0) {
-        const chunk = Math.min(limitAt(p), remain, bar - (p % bar));
+        let lim = limitAt(p);
+        const b = p % bar;
+        // סינקופה מקובלת: רבע שמתחיל בחצי פעמה, בתוך חצי תיבה
+        if (pretty && !n.rest && remain === 4 && b % 4 === 2 && b + 4 <= bar && !(bar === 16 && b < 8 && b + 4 > 8)) lim = 4;
+        const chunk = Math.min(lim, remain, bar - (p % bar));
         for (const d of split(chunk)) { pieces.push({ d, pos: p % bar }); p += d; if (p % bar === 0) pieces.push(null); }
         remain -= chunk;
       }
@@ -521,6 +614,7 @@ const Core = (() => {
         const first = k === 0, last = k === real.length - 1;
         if (n.rest) m.push({ rest: true, d: pc.d, pos: pc.pos });
         else m.push({ rest: false, midi: n.midi, d: pc.d, pos: pc.pos, ni: n.ni, first, last,
+          dir: q[n.ni + 1] ? Math.sign(q[n.ni + 1].midi - n.midi) : (q[n.ni - 1] ? Math.sign(n.midi - q[n.ni - 1].midi) : 0),
           tieStop: !first, tieStart: !last, ac: first && n.acc, st: last && n.st, dyn: first ? n.dyn : null, br: last && n.br });
         k++;
       }
@@ -532,7 +626,7 @@ const Core = (() => {
   const TYPE = { 1: ['16th', 0], 2: ['eighth', 0], 3: ['eighth', 1], 4: ['quarter', 0], 6: ['quarter', 1], 8: ['half', 0], 12: ['half', 1], 16: ['whole', 0] };
 
   function toMusicXML(q, opt) {
-    const { bpm, bar, title, clef, key } = opt, ka = keyAcc(key.fifths), ms = events(q, bar, opt.startPos || 0);
+    const { bpm, bar, title, clef, key } = opt, ka = keyAcc(key.fifths), ms = events(q, bar, opt.startPos || 0, opt.pretty);
     const pick = (opt.startPos || 0) % bar !== 0;
     let x = `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">\n<score-partwise version="3.1">\n<work><work-title>${esc(title || 'Melody')}</work-title></work>\n<part-list><score-part id="P1"><part-name>Voice</part-name><score-instrument id="P1-I1"><instrument-name>Voice</instrument-name></score-instrument></score-part></part-list>\n<part id="P1">\n`;
     ms.forEach((m, i) => {
@@ -547,7 +641,7 @@ const Core = (() => {
         x += '<note>';
         if (n.rest) x += '<rest/>';
         else {
-          const sp = spell(n.midi, key.fifths, ka), oct = Math.floor((n.midi - sp.a) / 12) - 1;
+          const sp = spell(n.midi, key.fifths, ka, opt.pretty ? n.dir : 0), oct = Math.floor((n.midi - sp.a) / 12) - 1;
           x += `<pitch><step>${sp.L}</step>${sp.a ? `<alter>${sp.a}</alter>` : ''}<octave>${oct}</octave></pitch>`;
         }
         x += `<duration>${n.d}</duration>`;
@@ -611,7 +705,7 @@ const Core = (() => {
     return new Blob([...parts, ...cen, end], { type: 'application/zip' });
   }
 
-  return { track, segment, estimateTempo, estimateRhythm, refineT0, gridFor, annotate, bestPhase, quantize, detectKey, toABC, toMusicXML, toMIDI, zip, median, NAMES_HE, MAJ, MIN, events, spell, keyAcc };
+  return { track, segment, estimateTempo, estimateRhythm, refineT0, gridFor, annotate, bestPhase, clean, quantizeSmart, readableBpm, quantize, detectKey, toABC, toMusicXML, toMIDI, zip, median, NAMES_HE, MAJ, MIN, events, spell, keyAcc };
 })();
 
 </script>
@@ -620,7 +714,7 @@ const Core = (() => {
 const Sheet = (() => {
   const LET = 'CDEFGAB';
   function prep(q, opt) {
-    const ka = Core.keyAcc(opt.key.fifths), ms = Core.events(q, opt.bar, opt.startPos || 0);
+    const ka = Core.keyAcc(opt.key.fifths), ms = Core.events(q, opt.bar, opt.startPos || 0, opt.pretty);
     const bottom = opt.clef === 'bass' ? 18 : opt.oct8 ? 23 : 30;
     let gid = 0;
     for (const m of ms) {
@@ -628,7 +722,7 @@ const Sheet = (() => {
       for (const e of m) {
         e.dot = e.d === 3 || e.d === 6 || e.d === 12;
         if (e.rest) continue;
-        const sp = Core.spell(e.midi, opt.key.fifths, ka), oct = Math.floor((e.midi - sp.a) / 12);
+        const sp = Core.spell(e.midi, opt.key.fifths, ka, opt.pretty ? e.dir : 0), oct = Math.floor((e.midi - sp.a) / 12);
         e.step = (oct - 1) * 7 + LET.indexOf(sp.L);
         const k = sp.L + oct, cur = k in state ? state[k] : ka[sp.L];
         e.acc = cur !== sp.a && !e.tieStop ? sp.a : null;
@@ -636,10 +730,16 @@ const Sheet = (() => {
         e.up = e.step < bottom + 4;
       }
       // קבוצות קורות: שמיניות/שש-עשריות באותה פעמה
+      const mid = bottom + 4;
+      const dirOf = g => { if (!opt.pretty) return g.reduce((s, e) => s + e.step, 0) / g.length < mid; const far = g.reduce((b, e) => Math.abs(e.step - mid) > Math.abs(b.step - mid) ? e : b); return far.step < mid || (far.step === mid && g[0].step < mid); };
+      if (opt.pretty && opt.bar === 16) for (const h of [0, 8]) {
+        const ins = m.filter(e => e.pos >= h && e.pos < h + 8);
+        if (ins.length === 4 && ins.every((e, i) => !e.rest && e.d === 2 && e.pos === h + 2 * i)) { gid++; const up = dirOf(ins); ins.forEach(e => { e.beam = gid; e.up = up; }); }
+      }
       let grp = [];
-      const flush = () => { if (grp.length >= 2) { const avg = grp.reduce((s, e) => s + e.step, 0) / grp.length, up = avg < bottom + 4; gid++; grp.forEach(e => { e.beam = gid; e.up = up; }); } grp = []; };
+      const flush = () => { if (grp.length >= 2) { const up = dirOf(grp); gid++; grp.forEach(e => { e.beam = gid; e.up = up; }); } grp = []; };
       for (const e of m) {
-        const ok = !e.rest && e.d <= 3 && (e.pos % 4) + e.d <= 4;
+        const ok = !e.rest && !e.beam && e.d <= 3 && (e.pos % 4) + e.d <= 4;
         if (!ok) { flush(); continue; }
         if (grp.length && Math.floor(grp[0].pos / 4) !== Math.floor(e.pos / 4)) flush();
         grp.push(e);
@@ -1054,6 +1154,12 @@ function tapper(btn, apply) {
 }
 tapper($('tapM'), b => { $('metBpm').value = Math.max(40, Math.min(220, b)); });
 tapper($('tapQ'), b => { $('bpm').value = b; clearTimeout(S.t); S.t = setTimeout(render, 150); });
+$('improve').onclick = () => {
+  S.improve = !S.improve;
+  $('improve').setAttribute('aria-pressed', S.improve);
+  $('improve').textContent = S.improve ? 'שופר ✓ (לחץ לביטול)' : 'שפר תווים';
+  render();
+};
 $('mMinus').onclick = () => { $('metBpm').value = Math.max(40, (+$('metBpm').value || 90) - 2); };
 $('mPlus').onclick = () => { $('metBpm').value = Math.min(220, (+$('metBpm').value || 90) + 2); };
 $('fileIn').addEventListener('change', e => handleFile(e.target.files[0]));
@@ -1077,13 +1183,22 @@ async function run(x, sr, met) {
 
 /* ---------- בניית התווים ---------- */
 function build() {
-  const bpm = Math.max(30, Math.min(240, +$('bpm').value || 90));
+  let bpm = Math.max(30, Math.min(240, +$('bpm').value || 90));
   const tr = +$('tr').value;
   const gv = $('grid').value, grid = gv === 'auto' ? (S.autoGrid || 2) : +gv;
   S.grid = grid;
   const t0 = S.recGrid ? S.recGrid.t0 : null, bar = +$('ts').value;
-  const ann = Core.annotate(S.notes, bpm);
-  const q = Core.quantize(ann, bpm, grid, t0).map(n => ({ ...n, midi: n.midi + tr }));
+  let q, info = null;
+  if (S.improve) {
+    const cl = Core.clean(S.notes, bpm);
+    if (t0 == null) bpm = Core.readableBpm(cl.notes, bpm, bar);
+    const ann = Core.annotate(cl.notes, bpm, true), r = Core.quantizeSmart(ann, bpm, t0, bar);
+    q = r.q.map(n => ({ ...n, midi: n.midi + tr }));
+    info = { ...cl.stats, moved: r.moved, bpm0: Math.max(30, Math.min(240, +$('bpm').value || 90)), bpm };
+  } else {
+    const ann = Core.annotate(S.notes, bpm);
+    q = Core.quantize(ann, bpm, grid, t0).map(n => ({ ...n, midi: n.midi + tr }));
+  }
   let startPos = 0;
   if (q.length) {
     if (t0 != null) { if (q[0].s < 0) { q.forEach(n => { n.s += bar; n.e += bar; }); startPos = q[0].s; } }
@@ -1097,7 +1212,8 @@ function build() {
   }
   const clef = $('clef').value === 'bass' ? 'bass' : 'treble';
   const mids = q.map(n => n.midi), oct8 = clef === 'treble' && mids.length > 0 && Core.median(mids) < 57;
-  const opt = { bpm, bar, title: $('ttl').value.trim(), clef, oct8, key, startPos };
+  const opt = { bpm, bar, title: $('ttl').value.trim(), clef, oct8, key, startPos, pretty: !!S.improve };
+  S.info = info;
   return { q, opt };
 }
 
@@ -1109,14 +1225,26 @@ function artChips(q) {
 }
 function vals(q) {
   const names = { 1: 'שש-עשריות', 2: 'שמיניות', 3: 'שמיניות מנוקדות', 4: 'רבעים', 6: 'רבעים מנוקדים', 8: 'חצאים', 12: 'חצאים מנוקדים', 16: 'שלמים' };
-  const seen = new Set(); for (const m of Core.events(q, S.opt.bar, S.opt.startPos)) for (const e of m) if (!e.rest) seen.add(e.d);
+  const seen = new Set(); for (const m of Core.events(q, S.opt.bar, S.opt.startPos, S.opt.pretty)) for (const e of m) if (!e.rest) seen.add(e.d);
   return [...seen].sort((x, y) => x - y).map(d => names[d]).join(', ');
+}
+function impText() {
+  const i = S.info; if (!S.improve || !i) return '';
+  const p = [];
+  if (i.glides) p.push(`הוסרו ${i.glides} גלישות קול`);
+  if (i.octave) p.push(`תוקנו ${i.octave} קפיצות אוקטבה`);
+  if (i.merged) p.push(`אוחדו ${i.merged} צלילים כפולים`);
+  if (i.moved) p.push(`פושט המקצב ב-${i.moved} צלילים`);
+  if (i.bpm !== i.bpm0) p.push(`הקצב נכתב כ-${i.bpm} במקום ${i.bpm0} לקריאות`);
+  p.push('קורות, כתיב תווים מוגבהים/מונמכים וסימני ניסוח לפי כללי חריטה');
+  return 'שופר: ' + p.join(' · ');
 }
 function render() {
   const { q, opt } = build();
   S.q = q; S.opt = opt;
   S.abc = Core.toABC(q, opt);
-  $('chips').innerHTML = q.length ? `<span class="chip">סולם: <b>${opt.key.he}</b></span><span class="chip">קצב: <b>${opt.bpm}</b></span><span class="chip">ערכים: <b>${vals(q)}</b></span><span class="chip">תיבות: <b>${Core.events(q, opt.bar, opt.startPos).length}</b></span>${artChips(q)}` : '';
+  $('chips').innerHTML = q.length ? `<span class="chip">סולם: <b>${opt.key.he}</b></span><span class="chip">קצב: <b>${opt.bpm}</b></span><span class="chip">ערכים: <b>${vals(q)}</b></span><span class="chip">תיבות: <b>${Core.events(q, opt.bar, opt.startPos, opt.pretty).length}</b></span>${artChips(q)}` : '';
+  $('impInfo').textContent = impText();
   drawSheet();
   drawPitch();
 }
